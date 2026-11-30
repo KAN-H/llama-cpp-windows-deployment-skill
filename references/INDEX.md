@@ -64,6 +64,8 @@
 | [`20261024`](./sessions/20261024-concurrency-np-kv-unified-report.md) | 并发 np 阶梯、`--kv-unified`、np×MTP 耦合绿屏、客户端 `contextWindow` 对齐 | **np>1 与 MTP 在 16 GiB 卡上是耦合的**；`--kv-unified` 让并发不花上下文；首请求因 GPU 低温只有 1/3 速度 | 开并发、算显存预算、看到 `HYPERVISOR_ERROR` |
 | [`20261104`](./sessions/20261104-glmocr-pdf-100mib-webui-report.md) | WebUI 上传整本 PDF 到视觉 OCR 模型 | **请求体硬上限 100 MiB（413 空 body、提前断连）+ 每页 ≈1.3K tokens**；"Unable to connect" 其实是传输层失败 | 用 WebUI 传 PDF、遇 413 / 上下文超限、给 agent 接 OCR |
 | [`20261115`](./sessions/20261115-v1-upgrade-moe-cache-report.md) | v1.0.0 升级实测、MoE 专家缓存边界、「驱动 2.2 倍」辨析（专题报告体） | **2.2× 要求显存能空出十几 GiB 缓存**；16GB 卡真实富余只剩 204 MiB ⇒ 缓存必关；版本收益 0–6.5%；`parallel` 被 CLI 覆盖 | 换 build / 换驱动、想加 `--moe-cache-mib`、怀疑"升级没变快" |
+| [`20261129`](./sessions/20261129-v110-governance-report.md) | v1.1.0(b12774) 速度倒挂归因：n-cpu-moe/线程定档 `-t 20`、moe-cache 实测负收益、启动器收敛与文档治理 | **64K 变体 n27+t20+MTP4 = 88 t/s**（262K 主档 66.7）；绑核 −9.5%；moe-cache 在本机 −26~−38%；models-dir 参数不继承但无速度影响 | 升级后"preset 比 legacy 慢"、线程/绑核定值、加 64K 快速通道 |
+| [`20261130`](./sessions/20261130-qwen36-q8-mtp-vision-report.md) | **Qwen3.6-35B-A3B UD-Q8_K_XL** 262K + 内置 MTP + 视觉（专题报告体） | **`--spec-draft-n-ubatch 64` = 免费显存（−556 MiB，不掉速）**；MoE 上 n-max 取 2 最快；`n-cpu-moe` 墙 = 34；**图片 token = (边长/32)²，2048² 直接 CUDA OOM**；sleep-idle 卸载实测 | 给视觉模型配图片上限、给内置 MTP 调参、同卡要 262K+视觉、内存吃紧 |
 
 > 原始数据（Q6 批次）：[`_q6_results.json`](./sessions/_q6_results.json)（18 条实测记录）
 > ＋[`_q6_metadata.json`](./sessions/_q6_metadata.json)（GGUF 元数据基线；入库时脱敏的**快照**）—— 由
@@ -136,6 +138,7 @@
 | [`scripts/np_probe.py`](../scripts/np_probe.py) | **并发探针**（`n_parallel` / `--kv-unified`）：np 阶梯、每流与聚合吞吐、`n_ctx_slot`、显存余量、质量一致性；内置 `--prior-headroom` / `--min-headroom` **两道显存安全闸** |
 | [`scripts/moe_bench.ps1`](../scripts/moe_bench.ps1) | **MoE 隔离测速/冒烟台**（PowerShell，纯 ASCII）：短请求 / 12K 长上下文（prefill + 前缀缓存复用 + 答案校验 + 图片）/ 工具调用三模式；输出 t/s、`draft acceptance`、显存/内存/提交低谷、**fit 判决行**；内置四道资源闸，只停自己起的 PID |
 | [`scripts/router_args_probe.ps1`](../scripts/router_args_probe.ps1) | **反查 Router 实际生效参数**：向运行中的 Router 要 `/models` 的渲染结果（CLI 会覆盖 preset），自动脱敏 api key；只读，不触发 reload |
+| [`scripts/vision_probe.py`](../scripts/vision_probe.py) | **视觉尺寸探针**（纯 stdlib）：噪点 PNG 逐档升分辨率 → 图片 token / 墙钟 / 显存 / 服务是否被打死；`--extra-args "--image-max-tokens 1024"` 对比设上限前后；Qwen3.6 类视觉塔 `图片 token=(边长/32)²` 就是它量的 |
 | [`scripts/launcher_gen/update_launchers.py`](../scripts/launcher_gen/update_launchers.py) | **启动器生成器**：扫描 → 渲染 3 个菜单 `.bat` + `models-config.ini`；读 `LAUNCHER_DIR` / `CHAT_DIR` |
 | [`scripts/launcher_gen/update-launchers.bat`](../scripts/launcher_gen/update-launchers.bat) | 生成器的 Windows 入口（纯 ASCII） |
 | [`scripts/launcher_gen/llama_hub.py`](../scripts/launcher_gen/llama_hub.py) | 交互式门面：菜单 / `--guide` / `--diagnose` / `--write-docs` |

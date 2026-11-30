@@ -10,7 +10,7 @@
 
 | File | Description |
 |------|-------------|
-| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.11) |
+| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.12) |
 | **[`references/INDEX.md`](./references/INDEX.md)** | **Quick index** — session logs / guides / assets, plus the **authoritative code-path table** |
 | [`references/assets/gemma4-menu-scripts.bat`](./references/assets/gemma4-menu-scripts.bat) | Full 10-option Gemma 4 launch menu (Q5/Q8, QAT, MTP, 26B-A4B) |
 | [`references/assets/qwen-scripts.bat`](./references/assets/qwen-scripts.bat) | Qwen 3-tier deployment scripts (bare / external draft / built-in MTP) |
@@ -36,6 +36,8 @@
 | [`scripts/detect.py`](./scripts/detect.py) | Cross-platform diagnostics (Python 3.7+, Windows/Linux/macOS) |
 | [`scripts/moe_bench.ps1`](./scripts/moe_bench.ps1) | **Isolated MoE benchmark harness** — short / 12K-long (prefill + prefix-cache reuse + answer + image) / tool-call modes; prints the fit verdict; four resource gates, stops only its own PID |
 | [`scripts/router_args_probe.ps1`](./scripts/router_args_probe.ps1) | **Effective-args probe** — ask a running Router what `--parallel` / `--n-cpu-moe` it actually rendered (CLI overrides presets); redacts api keys, read-only |
+| [`scripts/vision_probe.py`](./scripts/vision_probe.py) | **Vision size probe** — how large an image can this model take? Ladder of noise PNGs → image tokens / wall time / VRAM / whether the server dies; stdlib only |
+| [`references/sessions/20261130-qwen36-q8-mtp-vision-report.md`](./references/sessions/20261130-qwen36-q8-mtp-vision-report.md) | **Qwen3.6-35B-A3B UD-Q8_K_XL 262K + MTP + vision on 16GB** — `spec-draft-n-ubatch` free VRAM, MoE n-max 2 optimum, n-cpu-moe wall 34, image-token OOM wall |
 | [`scripts/launcher_gen/`](./scripts/launcher_gen/README.md) | **Launcher ecosystem generator** — scans models, renders 3 menu `.bat` launchers + `models-config.ini`; portable via `LAUNCHER_DIR` / `CHAT_DIR` |
 | [`scripts/mtp_graft.py`](./scripts/mtp_graft.py) | MTP head grafting tool — self-contained GGUF surgery with 12 gates (`--check` / `--go` / `--audit`) |
 | [`scripts/q6-tuning/`](./scripts/q6-tuning/README.md) | **Q6 probe set** — metadata / single-config probe / multi-turn / apply / regression gates (portable) |

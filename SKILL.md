@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.11.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12359 | **更新**: 2026-11-15（版本升级与 MoE 专家缓存专项：v1.0.0/b12359 可平滑替换但收益仅 0–6.5%；「驱动 2.2 倍」前提是显存能空出十几 GiB 缓存，16GB 卡不成立；新增 `scripts/moe_bench.ps1` + `scripts/router_args_probe.ps1`，并修正 §5.1 的 `--fit` 结论）
+> **版本**: v3.12.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-11-30（Qwen3.6-35B-A3B **UD-Q8_K_XL** 16GB 实机调优：`--spec-draft-n-ubatch 64` 省 556 MiB 且不掉速（免费显存）、MoE 上 `spec-draft-n-max=2` 反而最快、262K+MTP+视觉 的 `n-cpu-moe` 墙 = 34、**图片 token = (边长/32)² 且 2048² 直接 CUDA OOM**（用 `--image-max-tokens` 夹住）、`--sleep-idle-seconds` 空闲卸载实测；新增 `scripts/vision_probe.py`）
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 
@@ -36,6 +36,10 @@ user-invocable: true
 | GSQ-RCO 非均匀量化 | "GSQ-RCO", "GSQ", "非均匀量化", "IQ3_S", "全层 GPU", "CPU 卸载断崖" |
 | VS Code 模型接入 | "VS Code", "customendpoint", "chat-completions", "ECONNREFUSED", "8084" |
 | 视觉 OCR / 整本 PDF | "PDF", "OCR", "GLM-OCR", "扫描件", "图片识别", "413", "100 MiB", "Unable to connect to server", "上下文超限" → [`references/sessions/20261104-glmocr-pdf-100mib-webui-report.md`](./references/sessions/20261104-glmocr-pdf-100mib-webui-report.md) |
+| 图片尺寸 / 视觉 OOM | "能发多大的图", "image-max-tokens", "image-min-tokens", "图片 token", "发图就崩", "cuMemSetAccess", "2048", "手机照片", "分辨率" → §3I ｜ [`vision_probe.py`](./scripts/vision_probe.py) |
+| 内置 MTP 调参（n-max / 草稿批） | "spec-draft-n-ubatch", "draft-n-ubatch", "草稿批", "n-max 取几", "MTP 不加速", "免费显存", "接受率低" → §3I ｜ §六 |
+| 纯文本 / 无视觉变体 | "不要视觉", "省显存", "no_mmproj", "文本版", "同一份权重两档", "RAM 太紧" → §3I ｜ [`references/sessions/20261130-qwen36-q8-mtp-vision-report.md`](./references/sessions/20261130-qwen36-q8-mtp-vision-report.md) |
+| 空闲卸载 / 内存吃紧 | "sleep-idle-seconds", "内存占满", "空闲卸载", "唤醒慢", "工作集", "提交内存" → §3I |
 | 版本升级 / 驱动提速 | "1.0.0", "b12xxx", "升级后没变快", "2.2 倍", "moe-cache", "moe-cache-mib", "专家缓存", "余量体检" → [`references/guides/version-upgrade-and-vram-budget.md`](./references/guides/version-upgrade-and-vram-budget.md) ｜ 实测 [`references/sessions/20261115-v1-upgrade-moe-cache-report.md`](./references/sessions/20261115-v1-upgrade-moe-cache-report.md) |
 
 ## 二、Prerequisites（前置条件）
@@ -395,6 +399,57 @@ KV q4_0 约 **21.8 KiB/token**（16K→0.36 GB，64K→1.4 GB，131K→2.8 GB）
 
 📎 完整证据链（前端反查 / 体积测算 / 复现命令）→ [`references/sessions/20261104-glmocr-pdf-100mib-webui-report.md`](./references/sessions/20261104-glmocr-pdf-100mib-webui-report.md)
 
+#### 3I：Qwen3.6-35B-A3B **UD-Q8_K_XL** 专项（262K + 内置 MTP + 视觉）⭐ 2026-11-30 实测
+
+**适用**：同族 MoE（`qwen35moe`）、**带 nextn 头**、要「长上下文 + 视觉 + 投机解码」同时成立。
+
+**模型事实（GGUF 直读）**：41 层（40 主层 + `blk.40` MTP）、256 选 8、2 KV head × 256、
+`full_attention_interval=4`（KV ≈ **13.24 KiB/token @q8_0**）、非专家权重是 **BF16**（比 Q6 肥）。
+**每层专家字节非均匀**：37 层 816 MiB、`blk.34/38` 各 1,056、**`blk.39` 1,536**、MTP 头 816（`--n-cpu-moe` 不覆盖它）。
+⇒ 估算必须用**尾部累积曲线**，用「层数 × 均值」会错 1 GiB 以上。
+
+**显存方程（三点标定，误差 ≈0）**：
+
+```
+VRAM_MiB ≈ 6689 + 13.24×(ctx/1024)×kv_scale + (40−n)×816
+            固定项含 视觉塔 860 + MTP 头 856 + 草稿 KV 272 + 计算/图 1090
+            纯文本变体（不加载 mmproj）：固定项 −1,108（塔 + 图缓存）
+```
+
+**定稿参数（16GB，RTX 5060 Ti）**：
+
+| 参数 | 值 | 依据 |
+|---|---|---|
+| `-c` | 262144 | 模型训练上限 |
+| `--n-cpu-moe` | **34** | 实测 14,974 MiB（余 1,337）；**33 只剩 521 ⇒ 一张图就 OOM**；`≤27` 需 11.9 GiB 专家显存，数学上不可能 |
+| `-ctk/-ctv` | q8_0 / q8_0 | 262K 长文质量优先；换 q4_0 只省 0.9 GiB |
+| `-b/-ub` | 1024 / 1024 | prefill 551 → 944 t/s；**别上 2048**（`ub×ctx` 撞第三方 5.4e8 崩溃边界） |
+| `--spec-type` | `draft-mtp` | 内置头；**不传 `--model-draft`** |
+| `--spec-draft-n-max` | **2** | 曲线 1→53.1 / **2→57.4** / 3→56.1 / 4→55.4。**MoE 带宽受限时 n-max 2 最优**（每多验一个草稿 token 就多一次 CPU 专家前向） |
+| **`--spec-draft-n-ubatch`** | **64** | **本卡唯一「免费显存」**：默认(=主 ubatch 1024) 15,532 → 64 时 **14,976（−556 MiB）**，decode/接受率一字不差；32 只再省 18 |
+| `--image-max-tokens` / `-min-tokens` | 1024 / 1024 | 见下；不设 = 2048² 直接 OOM |
+| `--reasoning-budget` | 1024 + `deepseek` | 本 build 思考很长，**客户端 `max_tokens` 必须 ≥ 预算**，否则只出推理链、正文为空 |
+| Router 级 | `--sleep-idle-seconds 900` | 常驻 29.5 GiB 工作集 / 45.8 GiB 提交（47.4 GiB 机器只剩 5.8）；空闲卸载后 0.86 GiB，唤醒 ≈24 s |
+
+**视觉图片 token（先算再试）**：mmproj `clip` / image_size 768 / patch 16 / merge 2 ⇒
+`image_tokens = (W/32)×(H/32)`，实测逐档吻合（1024²=1015、1536²=2295、1920²=3591）。
+**1920² 是不设上限的天花板；2048² 直接 `CUDA OOM`（`cuMemSetAccess` failed，子实例退出）**。
+设 `--image-max-tokens 1024` 后**任意分辨率都安全**（实测 6000×6000 = 36 MP 通过，1,015 token/图），
+而且 1024 正是 Qwen-VL 自己的告警阈值（`require at minimum 1024 image tokens`）。
+下限只影响质量（低于 1024 接地/小字会糊），**显存只由上限决定**；每 +1,024 token ≈ −150 MiB。
+量法：[`./scripts/vision_probe.py`](./scripts/vision_probe.py)（纯 stdlib，逐档记录 token/显存/是否打死服务）。
+
+**纯文本变体（同一份权重两档）**：生成器里给变体加 `no_mmproj: true`（ini 不写 `mmproj =`）+ `drop: [image-*-tokens]`，
+显存方程按 `mmproj_mib` 扣掉塔。实测 **n=33 → 14,682 MiB（余 1,629）、RAM 28.7 GiB、55–58 t/s**，
+比视觉版少 0.8 GiB 内存 —— 这是 16GB 卡上「既要 262K 又要省内存」的最优折中。
+
+**DSpark / DFlash / Eagle3 都需要 sidecar 草稿模型**：`--spec-type` 13 种里只有 `draft-mtp` 用模型自带预测头；
+`draft-dspark/dflash/dflash2/lilicorr/eagle3` 全部需要配套草稿模型（二进制里 `DFlash requires ctx_tgt and ctx_dft`）。
+**判断依据是「本地有没有配套草稿文件」，不是「build 支持 draft-dspark」。**
+免草稿的 `ngram-*` 实测只对「大段复读原文」有效（自由文本 45.1 ≈ 不开 46.1）。
+
+📎 完整报告（阶梯数据 / 失败证据 / 工程经验）→ [`references/sessions/20261130-qwen36-q8-mtp-vision-report.md`](./references/sessions/20261130-qwen36-q8-mtp-vision-report.md)
+
 ### Step 4：安全配置（WSL2 + Agent 对接）
 
 ```bat
@@ -612,7 +667,7 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 
 ⇒ ini 写 `parallel = 3`、启动器写 `-np 1` ⇒ **生效的是 1 槽**（`parallel` 是死参数）。
 ⇒ 反过来也别以为"ini 写了就安全"：真把 `-np` 调到 3，同一份 34 层配置只剩 **2189 MiB**（越线）。
-⇒ **判断参数是否生效不要读文件**，用 [`scripts/router_args_probe.ps1`](../scripts/router_args_probe.ps1) 向运行中的 Router 要渲染结果。
+⇒ **判断参数是否生效不要读文件**，用 [`scripts/router_args_probe.ps1`](./scripts/router_args_probe.ps1) 向运行中的 Router 要渲染结果。
 
 ### 5.7 `--moe-cache-mib`：默认关；这类卡上开了大概率更慢（2026-11-15 实测）
 
@@ -658,6 +713,8 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 | 启动参数 | ✅ `--spec-type draft-mtp --spec-draft-n-max 2`；❌ **不要传 `--model-draft`** |
 | 输出形态 | 不是**独立的** draft 模型；head 是权重的**第 41 层** |
 | 显存代价 | **≈头权重字节 × 3**（实测 0.49 GiB 权重 → 1,652 MiB）；原因是 `blk.40` 专家**不被 `--n-cpu-moe` 覆盖** + draft 自己的 KV / compute / graph |
+| **显存可调** | ⭐ **`--spec-draft-n-ubatch 64`**：草稿上下文的物理批默认 = 主 ubatch，但 MTP 每步只要 `n-max+1` 个 token ⇒ 调小直接省显存。实测 Q8_K_XL：默认(1024) 15,532 → **64 时 14,976（−556 MiB）**，decode/接受率不变；32 只再省 18（地板）。**这是 16GB 卡上唯一「免费」的显存来源** |
+| **n-max 不是越大越好** | MoE 带宽受限时曲线是 **1→53.1 / 2→57.4 / 3→56.1 / 4→55.4**：每多验一个草稿 token 就多一次 CPU 专家前向。**MoE 取 2；dense（qwen35 27B 等）才取 3–4** |
 | 社区微调版无 head？” | ✅ **可以嫁接** → [`./references/guides/mtp-head-grafting.md`](./references/guides/mtp-head-grafting.md)（含两个 bug、四个陷阱、验证协议） |
 
 > ⚠️ **“模型能加载” ≠ “投机在跑”** —— 缺少 `nextn_predict_layers` 时模型照样加载成功，
@@ -674,10 +731,12 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 | `--model-draft` | ✅ 必写 | 外挂时才写 | ❌ 删除 |
 | `--gpu-layers-draft` | ✅ 写（控显存） | 外挂时才写 | ❌ 删除 |
 | `--spec-type` | `draft-mtp` | `draft` | `draft-mtp` |
+| `--spec-draft-n-ubatch` | 可选（草稿独立上下文，省显存） | 可选 | ⭐ **必调**（默认跟主 ubatch，实测省 556 MiB） |
 | 采样参数 | temp=0.7 / top_p=0.9 | temp=0.7 / top_p=0.8 / top_k=20 | temp=0.7 / top_p=0.8 / top_k=20 |
 | `--chat-template-kwargs` | 不需要 | `{"enable_thinking":false}` | `{"enable_thinking":false}` |
 | KV Cache | q8_0/q8_0（QAT 敏感） | q8_0/q8_0 | q8_0/q8_0（拉 64K 可降 q4_0） |
-| ctx 上限 (16GB) | 12B=64K / 26B-A4B=32K | 48K–64K | 32K |
+| ctx 上限 (16GB) | 12B=64K / 26B-A4B=32K | 48K–64K | **262K 可行（Q8_K_XL：n-cpu-moe 34 + MTP + 视觉实测 14,974 MiB）** |
+| 视觉 | 不需要 | 不需要 | 有 mmproj 时**必须设 `--image-max-tokens`**（否则 2048² OOM） |
 | MTP 诊断解读 | 读外挂 draft 的 A/L/R | 读外挂 draft 的 A/L/R | 读内置 heads 产出（R 含义不同） |
 
 </details>
@@ -739,6 +798,13 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 | 改了 Router 的 ini，模型参数没变 | preset 只在 router **启动时**读取 | 重新生成配置 + 重启 router；同时同步模型 ID 里的 `16K/64K` 标记 |
 | ini 里 `parallel` / `-np` 改了不生效 | **Router 的 CLI 覆盖 preset**（`preset.merge(base_preset)`） | 改启动器的 `-np`；用 `scripts/router_args_probe.ps1` 核实渲染结果 |
 | 开了 `--moe-cache-mib` 反而慢 | 命中率/传输开销，且 16GB 卡上余量本就不够 | 回 `0`；先按 §5.7 三条前提判断，别再盲试 |
+| 发图后服务直接消失，日志 `CUDA error: out of memory ... cuMemSetAccess` | 视觉模型没设 `--image-max-tokens`：图片 token = (宽/32)×(高/32)，一张 12MP 手机照片 ≈ 11,700 token | 设 `--image-max-tokens 1024 --image-min-tokens 1024`（Qwen-VL 最低要求就是 1024），任意分辨率都安全。量法见 [`scripts/vision_probe.py`](./scripts/vision_probe.py) / §3I |
+| 视觉请求后显存余量突然少 ~250 MiB 且不释放 | 视觉图的 CUDA graph 缓存 | 预算按「视觉塔 1,108 MiB（权重 860 + 图缓存 248）」留，别按权重算 |
+| `--spec-draft-n-ubatch` 调小没再省显存 | 已到地板（实测 64 → 14,976、32 → 14,958，差 18 MiB） | 停在 64；剩下只能减 ctx / 降 KV / 加 `n-cpu-moe` |
+| MTP 开了但 decode 不快，甚至不如 n-max 小 | MoE 带宽受限时每多验一个草稿 token 就多一次 CPU 专家前向 | **MoE 取 `n-max 2`**（实测 1→53.1 / 2→57.4 / 3→56.1 / 4→55.4）；dense 才 3–4 |
+| 配了 `--spec-type draft-dspark` 报缺草稿 / 完全不生效 | DSpark / DFlash / DFlash2 / Eagle3 / LiliCorr **都要配套 sidecar 草稿模型**；只有 `draft-mtp` 用模型自带预测头 | 查本地有没有配套草稿文件；没有就用 `draft-mtp`（§3I） |
+| 空闲一段时间后第一个请求要等 20 多秒 | `--sleep-idle-seconds N` 到点卸载了子实例 | 正常（重载 ≈24 s）；不想等就调大 N 或设 `-1`，代价是常驻 RAM |
+| 换 `--load-mode mmap` 后首字延迟暴涨 | mmap + `-ot`(n-cpu-moe) 会掉 **-73% prefill**（实测 897 → 242 t/s） | 只在极度缺内存时用；否则 `--load-mode none` + sleep-idle |
 | 升级后同样请求给不出可见答案 | 新 build **思考更长**，384/512 输出上限被思考段吃光 | 客户端 `max_tokens ≥ 2048`；这是行为差异不是模型坏了 |
 | 换新 build / 新驱动后「没变快」 | 2.2× 的前提是"显存能空出十几 GiB 专家缓存"，16GB 卡不成立；版本差实测 0–6.5% | 先做 §5.1 余量体检；别用加缓存/加并发去凑 |
 
@@ -793,6 +859,8 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 - [ ] **脚本可启动**：双击 .bat 不闪退（中文 Windows 注意编码，见 Troubleshooting）
 - [ ] **CPU 模式**：`-ngl 0` 时 `nvidia-smi` 无 llama 进程（确认不占 GPU）
 - [ ] **显存富余**（MoE 大 ctx 必备）：启动日志 `will leave X >= Y MiB`，且 `X − Y ≥ 800 MiB`
+- [ ] **视觉图片上限**（有 mmproj 时必查）：子实例 argv 里有 `--image-max-tokens`；发一张 **2048×2048** 能正常返回（不设上限时这一档会 `CUDA OOM` 打死服务）
+- [ ] **投机解码的草稿批**：`--spec-type draft-mtp` 时同时有 `--spec-draft-n-ubatch`（默认跟主 ubatch，实测省 556 MiB）
 - [ ] **前缀缓存**：同一上下文第二轮 `cached_tokens ≈ prompt_tokens`，`prompt eval time` 显著下降
 
 ## 十、技能版本维护 SOP（2026-08-29 新增）

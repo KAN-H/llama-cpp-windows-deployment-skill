@@ -2,6 +2,43 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.12.0] - 2026-11-30
+
+### Added — Qwen3.6-35B-A3B UD-Q8_K_XL：262K + 内置 MTP + 视觉（16GB 实机）
+- **新增 `scripts/vision_probe.py`**（纯 stdlib，无 Pillow）：确定性噪点 PNG 逐档升分辨率，
+  记录 **图片 token / 墙钟 / 显存 / 服务是否被打死**，输出 JSON + 人读表格；
+  `--extra-args "--image-max-tokens 1024"` 可直接对比「设上限前后」。用它量出的结论：
+  `图片 token = (边长/32)²`，1920² 是天花板，**2048² 直接 CUDA OOM**，设 1024 后 6000² 也安全。
+- **新增 `references/sessions/20261130-qwen36-q8-mtp-vision-report.md`**（专题报告体）：
+  每层专家**非均匀**字节表与尾部累积曲线、三点标定的显存方程、MTP n-max 曲线与
+  `--spec-draft-n-ubatch` 阶梯、`n-cpu-moe` 墙、RAM/sleep-idle/mmap 三组实测、视觉阶梯与 OOM 证据、
+  纯文本变体、DSpark 需要 sidecar 的证据链、6 条工程经验。
+- **SKILL.md 新增 §3I**（Qwen3.6-35B-A3B UD-Q8_K_XL 专项）：定稿参数表 + 显存方程 + 视觉 token 公式
+  + 纯文本变体做法 + DSpark 判定依据；触发词新增「图片尺寸 / 视觉 OOM」「内置 MTP 调参」
+  「纯文本变体」「空闲卸载」。
+
+### Changed
+- **§六 内置 MTP head 表新增两行**：`--spec-draft-n-ubatch`（**免费显存**：默认 15,532 → 64 时 14,976，
+  decode/接受率不变；32 只再省 18）与「n-max 不是越大越好」（MoE 带宽受限：1→53.1 / **2→57.4** / 3→56.1 / 4→55.4）。
+- 跨模型族迁移检查清单：ctx 上限那行从「32K」改为「**262K 可行**（实测 14,974 MiB）」，
+  新增 `--spec-draft-n-ubatch` 与「有 mmproj 时必须设 image-max-tokens」两行。
+- §九 验证清单新增两条：视觉图片上限（发 2048² 不崩）、投机解码的草稿批。
+- Troubleshooting 新增 8 行：发图 OOM（`cuMemSetAccess`）、视觉图缓存 250 MiB 不释放、
+  draft-n-ubatch 到地板、MTP 开不快（n-max 取 2）、DSpark 缺 sidecar、sleep-idle 首请求慢、
+  mmap 掉 73% prefill。
+- `references/INDEX.md` / `README.md`：增新文档与新脚本行，README 版本号对齐 v3.12。
+
+### Fixed
+- 纠正「ctx 上限 32K」这一过时结论：同族 41 层（内含 MTP 头）的 Q8_K_XL 在 16GB 上可以跑满 262K，
+  代价是 `n-cpu-moe 34`；**但 `≤27` 与该组合数学上互斥**（需要 11.9 GiB 专家显存）。
+
+### Notes — 结论摘要
+- **`--spec-draft-n-ubatch` 是 16GB 卡上唯一「免费」的显存来源**（-556 MiB 不掉速）。
+- **MoE 上 `spec-draft-n-max` 取 2**；每多验一个草稿 token 就多一次 CPU 专家前向。
+- **视觉不是「能读多大图」而是「(边长/32)² 个 token」**；不设上限时 12MP 手机照片必崩。
+- **内存先于显存耗尽**：常驻 29.5 GiB 工作集 / 45.8 GiB 提交（47.4 GiB 机器）；sleep-idle 卸载后 0.86 GiB、唤醒 ≈24 s；
+  mmap 能压到 11.9 GiB 但 prefill −73%。
+
 ## [v3.11.0] - 2026-11-15
 
 ### Added — 版本升级与 MoE 专家缓存专项
