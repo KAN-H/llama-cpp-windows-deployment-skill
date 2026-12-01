@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.12.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-11-30（Qwen3.6-35B-A3B **UD-Q8_K_XL** 16GB 实机调优：`--spec-draft-n-ubatch 64` 省 556 MiB 且不掉速（免费显存）、MoE 上 `spec-draft-n-max=2` 反而最快、262K+MTP+视觉 的 `n-cpu-moe` 墙 = 34、**图片 token = (边长/32)² 且 2048² 直接 CUDA OOM**（用 `--image-max-tokens` 夹住）、`--sleep-idle-seconds` 空闲卸载实测；新增 `scripts/vision_probe.py`）
+> **版本**: v3.13.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-01（参数调优界面工程：分清 preset / Router / 客户端三层生效范围；Router 级参数写 ini 静默无效；改 `.bat` 按字节改并写后断言；新增 `scripts/router_knobs.py` 与 §6C 四条不变量；图片 token 上下限进可调项）
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 
@@ -39,7 +39,8 @@ user-invocable: true
 | 图片尺寸 / 视觉 OOM | "能发多大的图", "image-max-tokens", "image-min-tokens", "图片 token", "发图就崩", "cuMemSetAccess", "2048", "手机照片", "分辨率" → §3I ｜ [`vision_probe.py`](./scripts/vision_probe.py) |
 | 内置 MTP 调参（n-max / 草稿批） | "spec-draft-n-ubatch", "draft-n-ubatch", "草稿批", "n-max 取几", "MTP 不加速", "免费显存", "接受率低" → §3I ｜ §六 |
 | 纯文本 / 无视觉变体 | "不要视觉", "省显存", "no_mmproj", "文本版", "同一份权重两档", "RAM 太紧" → §3I ｜ [`references/sessions/20261130-qwen36-q8-mtp-vision-report.md`](./references/sessions/20261130-qwen36-q8-mtp-vision-report.md) |
-| 空闲卸载 / 内存吃紧 | "sleep-idle-seconds", "内存占满", "空闲卸载", "唤醒慢", "工作集", "提交内存" → §3I |
+| 空闲卸载 / 内存吃紧 | "sleep-idle-seconds", "内存占满", "空闲卸载", "唤醒慢", "工作集", "提交内存" → §3I ｜ §6C |
+| 参数界面 / 改 bat | "调优中心", "参数不生效", "改 ini 没用", "Router 级参数", "models-max", "-t 不生效", "改 .bat 乱了", "备份覆盖" → §6C ｜ [`references/sessions/20261201-launcher-tuning-ui-report.md`](./references/sessions/20261201-launcher-tuning-ui-report.md) ｜ [`scripts/router_knobs.py`](./scripts/router_knobs.py) |
 | 版本升级 / 驱动提速 | "1.0.0", "b12xxx", "升级后没变快", "2.2 倍", "moe-cache", "moe-cache-mib", "专家缓存", "余量体检" → [`references/guides/version-upgrade-and-vram-budget.md`](./references/guides/version-upgrade-and-vram-budget.md) ｜ 实测 [`references/sessions/20261115-v1-upgrade-moe-cache-report.md`](./references/sessions/20261115-v1-upgrade-moe-cache-report.md) |
 
 ## 二、Prerequisites（前置条件）
@@ -562,6 +563,30 @@ if "%AGENT_TOOLS%"=="all" ( set "TOOLS_ARG=--tools all" ) else ( set "TOOLS_ARG=
 | `--load-mode` | `none`（GPU 常用） | Windows | ⚠️ **不得再写 `--no-mmap`**（已废弃）。且 **mmap + `--n-cpu-moe` 会掉 60% prefill**，见 §5.4 |
 | `--batch-size` + `--ubatch-size` | 成对 1024 或 2048 | 全场景提 prefill | ⚠️ **必须成对提升**，只改 `-ub` 无效，见 §5.3 |
 | `--host 0.0.0.0` | 必设 | 服务部署 | WSL2 + 局域网访问 |
+| `--sleep-idle-seconds` | `900`（或 `-1`） | Router 级 | 空闲卸载：常驻 RAM 29.5 GiB → 卸载后 0.86 GiB，唤醒 ≈24 s；`-1` = 永不卸载。见 §6C |
+
+#### 6C：参数调优中心的四条不变量（2026-12-01 实战沉淀）
+
+> 给"能点几下就改参数"的界面加新旋钮时，以下四条踩过的坑必须一次过：
+> 复现步骤与证据见 [`./references/sessions/20261201-launcher-tuning-ui-report.md`](./references/sessions/20261201-launcher-tuning-ui-report.md)，
+> 单独改 bat 里某个 Router 级参数的实现见 [`./scripts/router_knobs.py`](./scripts/router_knobs.py)。
+
+| # | 不变量 | 为什么（踩过） |
+|---|---|---|
+| 1 | **写入后必须重载内存态** | 「更新清单/同步启动器」只写文件；不 `reload` 的话，紧接着进的指南/诊断/调优中心看到的还是旧模型 —— 用户会以为同步失败 |
+| 2 | **估算入口必须用「合并后的有效参数」** | 变体/继承条目只带自己的 3–4 个键，拿它算显存会把 `ctx` 退回默认值（实测把一个 14,682 MiB 的工作点算成 12,140） |
+| 3 | **读数必须走统一访问器** | 实测点从 `tuning.measured` 迁到 `tuning.measured_realctx` 后，仍读旧键的表格把 9 个实测点显示成「无记录」 |
+| 4 | **数字只做项号，别当快捷键** | 参数涨到 12 项后，原本的 `7/8/9`（重建/清除/采样）与项号冲突，按 `7` 会进错分支 |
+
+配套两条经验：
+
+- **Router 级参数（`--sleep-idle-seconds` / `--load-mode` / `-t` / `-np` / `--models-max`）改 ini 一律无效** ——
+  Router 会把 CLI 参数 merge 到每个 preset 之上（`preset.merge(base_preset)`）。它们只能改启动 bat，
+  改完**必须重启 Router**，并用 `router_args_probe.ps1` 核实真实生效值。
+- **改 bat 要按字节来**：[`scripts/router_knobs.py`](./scripts/router_knobs.py) 的做法是标准答案 ——
+  ASCII 严格解码、保留原 EOL（CRLF 不被改成 LF）、只改一行且保留行尾 ` ^`、写后断言该 flag 恰好出现 1 次、
+  值未变就不写盘、同一秒多次备份自动加后缀、并同步 bat 注释里的 `[router-knobs] k=v` 标记。
+  手工「字符串 replace 注入参数」在这个仓库里静默失败过，必须断言。
 
 ## 五、MoE 显存预算与卸载 ⭐ 2026-09-13 新增
 
@@ -796,6 +821,11 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 | 请求返回 **HTTP 413 且 body 为空** | llama-server 请求体硬上限 **100 MiB**（编译期常量，无参数可调；router 与子实例同） | 拆分请求：按页/按图分批，单条 body ≤ 90 MiB（留余量）。脚本已内置切分 |
 | `400 exceed_context_size_error` | 多图请求的 prompt tokens 超 `-c`；**每页 ≈1.3K tokens**（832×1200 扫描页） | 按 `ctx ÷ (每页 tokens + 每页输出)` 限批；16K ≈ 12 页；或抬高该模型 `ctx-size` 后**重启 router** |
 | 改了 Router 的 ini，模型参数没变 | preset 只在 router **启动时**读取 | 重新生成配置 + 重启 router；同时同步模型 ID 里的 `16K/64K` 标记 |
+| **Router 级参数**（`sleep-idle-seconds` / `load-mode` / `-t` / `-np` / `models-max`）写进 ini 完全无效 | 它们是 **Router 自己的 CLI**，Router 会把自己的参数 merge 到每个 preset 之上（`preset.merge(base_preset)`）⇒ CLI > 段 > `[*]` | 只能改启动 `.bat`；用 [`scripts/router_knobs.py`](./scripts/router_knobs.py) 改（保 EOL/续行符/单次出现），改完**重启 Router**，再用 `router_args_probe.ps1` 核实 |
+| 手改 `.bat` 后启动行为变了 / 参数"消失了" | 编辑器把 CRLF 改成 LF、吃掉行尾 ` ^` 续行符、或把中文注释写成 UTF-8（cmd 按 GBK 解析） | 用 `router_knobs.py` 或生成器改；`.bat` 必须 ASCII + 原 EOL；改完 `git diff --stat` 看行数是否符合预期 |
+| 点完「更新清单/同步启动器」，指南/诊断里还是旧模型 | 同步只写文件，**内存态没重载** | 同步后必须 reload 注册表；把「调优中心依赖的数据段」（sweep/source）一并补齐再汇报 |
+| 界面里参数项变多后，数字键跳错页 | 数字既做项号又做快捷操作 | 数字只做项号，字母做快捷操作 |
+| 界面给出的"最优档"建议一改就 OOM | 只按 t/s 排序，没看显存余量 | 双门槛：**快 ≥3 t/s 且余量 ≥1 GiB** 才建议；否则只显示"在噪声内" |
 | ini 里 `parallel` / `-np` 改了不生效 | **Router 的 CLI 覆盖 preset**（`preset.merge(base_preset)`） | 改启动器的 `-np`；用 `scripts/router_args_probe.ps1` 核实渲染结果 |
 | 开了 `--moe-cache-mib` 反而慢 | 命中率/传输开销，且 16GB 卡上余量本就不够 | 回 `0`；先按 §5.7 三条前提判断，别再盲试 |
 | 发图后服务直接消失，日志 `CUDA error: out of memory ... cuMemSetAccess` | 视觉模型没设 `--image-max-tokens`：图片 token = (宽/32)×(高/32)，一张 12MP 手机照片 ≈ 11,700 token | 设 `--image-max-tokens 1024 --image-min-tokens 1024`（Qwen-VL 最低要求就是 1024），任意分辨率都安全。量法见 [`scripts/vision_probe.py`](./scripts/vision_probe.py) / §3I |
@@ -861,6 +891,8 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 - [ ] **显存富余**（MoE 大 ctx 必备）：启动日志 `will leave X >= Y MiB`，且 `X − Y ≥ 800 MiB`
 - [ ] **视觉图片上限**（有 mmproj 时必查）：子实例 argv 里有 `--image-max-tokens`；发一张 **2048×2048** 能正常返回（不设上限时这一档会 `CUDA OOM` 打死服务）
 - [ ] **投机解码的草稿批**：`--spec-type draft-mtp` 时同时有 `--spec-draft-n-ubatch`（默认跟主 ubatch，实测省 556 MiB）
+- [ ] **Router 级参数只出现在 bat 里**：`.bat` 有 `--sleep-idle-seconds` / `--load-mode`，而 ini **没有**同名键（有的话是死参数，会误导）
+- [ ] **改 bat 后重启并核实**：`router_args_probe.ps1` 显示的子实例包含新值（不是"文件里有"就算）
 - [ ] **前缀缓存**：同一上下文第二轮 `cached_tokens ≈ prompt_tokens`，`prompt eval time` 显著下降
 
 ## 十、技能版本维护 SOP（2026-08-29 新增）

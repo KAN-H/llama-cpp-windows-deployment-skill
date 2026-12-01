@@ -2,6 +2,40 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.13.0] - 2026-12-01
+
+### Added — 参数调优界面工程（三层生效范围 / 改 bat 的字节规矩）
+- **新增 `scripts/router_knobs.py`**（纯 stdlib，任意 router `.bat` 通用）：`--list` / `--plan` / `--set`
+  单个 **Router 级**参数（`--sleep-idle-seconds` / `--load-mode` / `--models-max` / `-np` / `-t` /
+  `--timeout` / `--fit` / `--fit-ctx`）。六条硬规矩全部内置：ASCII 严格解码、**保留原 EOL**（CRLF 不被转成 LF）、
+  只改一行且保留缩进与行尾 ` ^`、**保留原拼写**（`-t 20` 改值后仍是 `-t`）、写后**断言该 flag 恰好出现 1 次**、
+  值未变不写盘、备份同秒不覆盖、并同步 `REM ... [router-knobs] k=v` 注释标记。
+- **新增 `references/sessions/20261201-launcher-tuning-ui-report.md`**：三层生效范围表（preset / Router / 客户端）、
+  9 个真 bug 的「现象 → 根因 → 修复」、图片 token 参数的三档实测、改 bat 六条规矩、
+  「新增一个可调项」的 10 条检查清单。
+- **SKILL.md 新增 §6C「参数调优中心的四条不变量」**：①写盘后必须重载内存态 ②估算必须用合并后的有效参数
+  ③读数必须走统一访问器 ④数字只做项号；并附两条 Router 级经验。
+
+### Changed
+- §四 参数速查表新增 `--sleep-idle-seconds` 一行（`900` 或 `-1`，含常驻/卸载实测数字）。
+- 触发词新增「参数界面 / 改 bat」一组；「空闲卸载」指向 §6C。
+- §九 验证清单新增两条：Router 级参数只出现在 bat 里（ini 有同名键即为死参数）、改 bat 后必须
+  `router_args_probe.ps1` 核实渲染结果。
+- Troubleshooting 新增 5 行：Router 级参数写 ini 无效、手改 bat 后行为异常（EOL/续行符/编码）、
+  同步完界面还是旧数据、参数项变多后数字键跳错页、"最优档"建议一改就 OOM。
+- `references/INDEX.md` / `README.md`：增新脚本与新报告行。
+
+### Fixed
+- 纠正一个容易踩的误解：**「参数调优中心」里能改的东西不等于都写 `preset-overrides.json`** ——
+  Router 级参数（`-t` / `-np` / `--sleep-idle-seconds` / `--load-mode` / `--models-max`）写 ini 是死参数。
+
+### Notes — 结论摘要
+- **一个参数能不能进界面，取决于它"生效在哪一层"**；写错层不会报错，只会静默无效。
+- **估算输入用错层级（覆盖值 vs 有效值）会给出"精确的错误答案"**，比报错更危险
+  （实测把一个 14,682 MiB 的工作点算成 12,140）。
+- **改 `.bat` 是字节工艺**：EOL、续行符、单次出现、注释标记，四样都要断言。
+- **同步类功能要负责"同步完之后的一屏"**：只写文件不重载，用户会以为失败。
+
 ## [v3.12.0] - 2026-11-30
 
 ### Added — Qwen3.6-35B-A3B UD-Q8_K_XL：262K + 内置 MTP + 视觉（16GB 实机）
