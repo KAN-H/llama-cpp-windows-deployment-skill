@@ -10,7 +10,7 @@
 
 | File | Description |
 |------|-------------|
-| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.13) |
+| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.14) |
 | **[`references/INDEX.md`](./references/INDEX.md)** | **Quick index** — session logs / guides / assets, plus the **authoritative code-path table** |
 | [`references/assets/gemma4-menu-scripts.bat`](./references/assets/gemma4-menu-scripts.bat) | Full 10-option Gemma 4 launch menu (Q5/Q8, QAT, MTP, 26B-A4B) |
 | [`references/assets/qwen-scripts.bat`](./references/assets/qwen-scripts.bat) | Qwen 3-tier deployment scripts (bare / external draft / built-in MTP) |
@@ -38,6 +38,8 @@
 | [`scripts/router_args_probe.ps1`](./scripts/router_args_probe.ps1) | **Effective-args probe** — ask a running Router what `--parallel` / `--n-cpu-moe` it actually rendered (CLI overrides presets); redacts api keys, read-only |
 | [`scripts/vision_probe.py`](./scripts/vision_probe.py) | **Vision size probe** — how large an image can this model take? Ladder of noise PNGs → image tokens / wall time / VRAM / whether the server dies; stdlib only |
 | [`scripts/router_knobs.py`](./scripts/router_knobs.py) | **Router-level flag editor** — change `--sleep-idle-seconds` / `--load-mode` / `-t` / `-np` in a router `.bat` without breaking it: ASCII-strict, keeps EOL and ` ^`, asserts a single occurrence, no-op when unchanged, syncs the `[router-knobs]` marker |
+| [`scripts/commit_probe.py`](./scripts/commit_probe.py) | **Host commit probe** — the *other* memory wall: prints commit limit/used/free (physical + pagefile) and per-process private commit, then judges `--cache-ram` + `--ctx-checkpoints` against it. `--budget` for a dry verdict, `--sample` to catch the peak during a long session; stdlib only |
+| [`references/sessions/20261204-longctx-oom-commit-report.md`](./references/sessions/20261204-longctx-oom-commit-report.md) | **Long-session OOM is commit, not VRAM** — `ggml_cuda_copy_tensor_n` + `-1073740791` diagnosis, the 10.1 GiB default host budget vs 2.2 GiB real headroom, `1024 / 8` fix with A/B numbers, four invariants |
 | [`references/sessions/20261201-launcher-tuning-ui-report.md`](./references/sessions/20261201-launcher-tuning-ui-report.md) | **Turning parameters into UI knobs** — the preset / Router / client three-layer precedence, 9 real bugs found while wiring it, byte-level `.bat` editing rules, a 10-item checklist for adding a tunable |
 | [`references/sessions/20261130-qwen36-q8-mtp-vision-report.md`](./references/sessions/20261130-qwen36-q8-mtp-vision-report.md) | **Qwen3.6-35B-A3B UD-Q8_K_XL 262K + MTP + vision on 16GB** — `spec-draft-n-ubatch` free VRAM, MoE n-max 2 optimum, n-cpu-moe wall 34, image-token OOM wall |
 | [`scripts/launcher_gen/`](./scripts/launcher_gen/README.md) | **Launcher ecosystem generator** — scans models, renders 3 menu `.bat` launchers + `models-config.ini`; portable via `LAUNCHER_DIR` / `CHAT_DIR` |
@@ -54,7 +56,7 @@
 - Setting up **MTP speculative decoding** (Gemma 4 / Qwen3.6)
 - Tuning **GSQ-RCO non-uniform quant** models (dense + MTP, incl. the CPU-offload cliff)
 - Migrating between **Gemma 4 ↔ Qwen** model families
-- Troubleshooting **OOM**, connection issues, or parameter mismatches
+- Troubleshooting **OOM** (VRAM **and** host commit), connection issues, or parameter mismatches
 
 ## 🧰 Prerequisites
 

@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.13.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-01（参数调优界面工程：分清 preset / Router / 客户端三层生效范围；Router 级参数写 ini 静默无效；改 `.bat` 按字节改并写后断言；新增 `scripts/router_knobs.py` 与 §6C 四条不变量；图片 token 上下限进可调项）
+> **版本**: v3.14.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-04（长会话 OOM 归因：`CUDA error: out of memory` 炸在 `ggml_cuda_copy_tensor_n` 时查的是**主机提交**不是显存；`--cache-ram` / `--ctx-checkpoints` 默认预算 10.1 GiB 远超实际余量，1024/8 即可；新增 `scripts/commit_probe.py`、§5.8 与四条提交判据）
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 
@@ -40,6 +40,7 @@ user-invocable: true
 | 内置 MTP 调参（n-max / 草稿批） | "spec-draft-n-ubatch", "draft-n-ubatch", "草稿批", "n-max 取几", "MTP 不加速", "免费显存", "接受率低" → §3I ｜ §六 |
 | 纯文本 / 无视觉变体 | "不要视觉", "省显存", "no_mmproj", "文本版", "同一份权重两档", "RAM 太紧" → §3I ｜ [`references/sessions/20261130-qwen36-q8-mtp-vision-report.md`](./references/sessions/20261130-qwen36-q8-mtp-vision-report.md) |
 | 空闲卸载 / 内存吃紧 | "sleep-idle-seconds", "内存占满", "空闲卸载", "唤醒慢", "工作集", "提交内存" → §3I ｜ §6C |
+| 长会话 OOM / 提交 | "长会话崩了", "跑几小时就崩", "ggml_cuda_copy_tensor_n", "显存还有却 out of memory", "-1073740791", "0xC0000409", "cache-ram", "ctx-checkpoints", "swa-checkpoints", "上下文检查点", "提交上限", "commit", "cudaStreamSynchronize" → §5.8 ｜ [`scripts/commit_probe.py`](./scripts/commit_probe.py) ｜ [`references/sessions/20261204-longctx-oom-commit-report.md`](./references/sessions/20261204-longctx-oom-commit-report.md) |
 | 参数界面 / 改 bat | "调优中心", "参数不生效", "改 ini 没用", "Router 级参数", "models-max", "-t 不生效", "改 .bat 乱了", "备份覆盖" → §6C ｜ [`references/sessions/20261201-launcher-tuning-ui-report.md`](./references/sessions/20261201-launcher-tuning-ui-report.md) ｜ [`scripts/router_knobs.py`](./scripts/router_knobs.py) |
 | 版本升级 / 驱动提速 | "1.0.0", "b12xxx", "升级后没变快", "2.2 倍", "moe-cache", "moe-cache-mib", "专家缓存", "余量体检" → [`references/guides/version-upgrade-and-vram-budget.md`](./references/guides/version-upgrade-and-vram-budget.md) ｜ 实测 [`references/sessions/20261115-v1-upgrade-moe-cache-report.md`](./references/sessions/20261115-v1-upgrade-moe-cache-report.md) |
 
@@ -430,6 +431,7 @@ VRAM_MiB ≈ 6689 + 13.24×(ctx/1024)×kv_scale + (40−n)×816
 | **`--spec-draft-n-ubatch`** | **64** | **本卡唯一「免费显存」**：默认(=主 ubatch 1024) 15,532 → 64 时 **14,976（−556 MiB）**，decode/接受率一字不差；32 只再省 18 |
 | `--image-max-tokens` / `-min-tokens` | 1024 / 1024 | 见下；不设 = 2048² 直接 OOM |
 | `--reasoning-budget` | 1024 + `deepseek` | 本 build 思考很长，**客户端 `max_tokens` 必须 ≥ 预算**，否则只出推理链、正文为空 |
+| **`--cache-ram` / `--ctx-checkpoints`** | **1024 / 8** | **吃主机提交、不吃显存**。默认 8192/32 ≈ **10.1 GiB**，比这类机器的实际余量还大 ⇒ 长会话选槽时在 `ggml_cuda_copy_tensor_n` 里 OOM。详见 **§5.8** |
 | Router 级 | `--sleep-idle-seconds 900` | 常驻 29.5 GiB 工作集 / 45.8 GiB 提交（47.4 GiB 机器只剩 5.8）；空闲卸载后 0.86 GiB，唤醒 ≈24 s |
 
 **视觉图片 token（先算再试）**：mmproj `clip` / image_size 768 / patch 16 / merge 2 ⇒
@@ -588,7 +590,7 @@ if "%AGENT_TOOLS%"=="all" ( set "TOOLS_ARG=--tools all" ) else ( set "TOOLS_ARG=
   值未变就不写盘、同一秒多次备份自动加后缀、并同步 bat 注释里的 `[router-knobs] k=v` 标记。
   手工「字符串 replace 注入参数」在这个仓库里静默失败过，必须断言。
 
-## 五、MoE 显存预算与卸载 ⭐ 2026-09-13 新增
+## 五、MoE 显存预算与卸载 ⭐ 2026-09-13 新增（主机提交见 §5.8）
 
 > 面向 16GB 卡跑 20GB+ MoE 模型（Qwen3.6-35B-A3B / Gemma4-26B-A4B 等）。
 > 详细实测数据与推导见 [`./references/guides/20260913-moe-offload-community-research.md`](./references/guides/20260913-moe-offload-community-research.md)。
@@ -714,6 +716,70 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 ⇒ **本类配置保持 `--moe-cache-mib 0`**；上游 2.2× 的前提是 93.7 GiB 模型 + 18.6 GiB 缓存 + RTX 5090，与本机无关。
 详见 [`references/sessions/20261115-v1-upgrade-moe-cache-report.md`](./references/sessions/20261115-v1-upgrade-moe-cache-report.md)。
 
+### 5.8 ★★★ 主机提交（commit）：`--cache-ram` / `--ctx-checkpoints` ⭐ 2026-12-04 实测
+
+> **一句话判据**：`CUDA error: out of memory` 出现在 `ggml_cuda_copy_tensor_n`（或
+> `cudaStreamSynchronize`）里、且退出码是 **`-1073740791`（0xC0000409）** ⇒
+> **去查「提交」，不要去降 `n-cpu-moe`。**
+
+**显存和提交是两条独立的线，必须分开算。** 提交 = 物理内存 + 页面文件，全机共享；
+llama.cpp 保存 slot 状态（prompt cache / 上下文检查点）用的是**钉住的主机页**，
+走的正是提交。而 `--n-cpu-moe` 卸载出来的专家必须留在私有内存里
+（`--load-mode none`）⇒ **卸载越多，显存越松、提交越紧**，两堵墙在互相逼近。
+
+| llama.cpp 参数 | 默认 | 吃什么 | 折算 |
+|---|---|---|---|
+| `--cache-ram`（prompt cache 上限） | **8192 MiB** | 主机提交 | 8.0 GiB |
+| `--ctx-checkpoints`（别名 `--swa-checkpoints`，每 slot） | **32** | 主机提交 | 32 × ~68 MiB = **2.12 GiB** |
+| 合计默认预算 | | | **≈ 10.1 GiB** |
+
+**实测尺度**（Qwen3.6-35B-A3B Q8_K_XL，262K ctx + MTP + 视觉 + `--n-cpu-moe 34`）：
+
+| 项 | 实测 |
+|---|---|
+| 一条 64K 会话的 prompt cache 状态 | **861.6 MiB**（其中 MTP 草稿 126.8 MiB） |
+| 一个上下文检查点 | **67.8 MiB** |
+| 子实例私有提交（模型常驻） | **44.77 GiB** |
+| 机器提交上限（47.4 GiB 物理 + 20 GiB 页面文件） | **67.37 GiB** |
+| 崩溃时的提交余量 | **≈ 2.2 GiB** ← 10.1 GiB 的默认预算 vs 2.2 GiB 的余量 |
+
+⇒ 短会话只有几十 MiB 状态，**几天都不炸**；一旦「长会话 + 多轮 + 浏览器常开」同时在场就必炸。
+这就是「日常聊天一周没事，某天长文档会话直接死」的完整解释。
+
+**修法与实测 A/B**（只改两个主机侧参数，速度几乎不变）：
+
+| 配置 | decode | 提交峰值 | 余量 | 前缀缓存 |
+|---|---|---|---|---|
+| 默认 `8192 / 32` | 57.58 t/s | **66.43 GiB** | 0.94 GiB | 4 步走完（已贴边） |
+| `cache-ram 0 + 检查点 0` | 57.84 t/s | 65.46 GiB | 1.91 GiB | ❌ **丢缓存**：整段重算 64,088 token |
+| **定稿 `1024 / 8`** | **57.65 t/s** | **65.79 GiB** | **1.58 GiB** | ✅ `prompt_n = 11` |
+
+⇒ **`1024 / 8 = 1.55 GiB` 就够**；不要用 `--cache-ram 0` 换安全（省下的提交远不如丢掉的前缀缓存值钱）。
+
+**四条不变量**
+
+| # | 不变量 | 为什么（踩过） |
+|---|---|---|
+| 1 | **显存与提交分开算**，两条线各立判据 | 「显存还有 1 GiB 富余」与「提交只剩 2.2 GiB」可以同时成立；只看 `nvidia-smi` 永远看不到这个坑 |
+| 2 | **`n-cpu-moe` 调大 = 显存松 + 提交紧** | 卸载是**在两堵墙之间移动**，不是单向优化；缺内存时先降 `cache-ram`/检查点，别急着加卸载 |
+| 3 | **默认值要按「别人的机器」审** | `8192 + 32×68 ≈ 10.1 GiB` 对 32 GiB 内存的小模型机器合理，对「45 GiB 模型 + 浏览器常开」的机器致命 |
+| 4 | **失败特征比错误文案可靠** | `ggml_cuda_copy_tensor_n` + `cudaStreamSynchronize` + `-1073740791` / `0xC0000409`（fail-fast abort，Router 不会自动重拉） |
+
+**量法**：[`./scripts/commit_probe.py`](./scripts/commit_probe.py)（纯 stdlib、只读）——
+打印物理/页面文件/提交上限/已用/余量 + 各 `llama-server` 的私有提交，
+并用 `--budget --cache-ram N --ctx-checkpoints N` 直接判某个配置能不能活，
+`--sample SECONDS` 可在跑长会话时抓提交峰值。
+
+```powershell
+python scripts\commit_probe.py                                    # 现在这台机器的账本
+python scripts\commit_probe.py --budget --cache-ram 8192 --ctx-checkpoints 32   # 越线
+python scripts\commit_probe.py --budget --cache-ram 1024 --ctx-checkpoints 8    # OK
+python scripts\commit_probe.py --sample 120 --interval 0.5         # 跑长会话时抓峰值
+```
+
+📎 完整证据链（日志时间轴 / 排除项 / 预算推导 / 残余风险）→
+[`references/sessions/20261204-longctx-oom-commit-report.md`](./references/sessions/20261204-longctx-oom-commit-report.md)
+
 ## 六、MTP Health Diagnostics（健康诊断）
 
 服务启动后，从 `slot print_timing` 日志提取三维度：
@@ -837,6 +903,11 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 | 换 `--load-mode mmap` 后首字延迟暴涨 | mmap + `-ot`(n-cpu-moe) 会掉 **-73% prefill**（实测 897 → 242 t/s） | 只在极度缺内存时用；否则 `--load-mode none` + sleep-idle |
 | 升级后同样请求给不出可见答案 | 新 build **思考更长**，384/512 输出上限被思考段吃光 | 客户端 `max_tokens ≥ 2048`；这是行为差异不是模型坏了 |
 | 换新 build / 新驱动后「没变快」 | 2.2× 的前提是"显存能空出十几 GiB 专家缓存"，16GB 卡不成立；版本差实测 0–6.5% | 先做 §5.1 余量体检；别用加缓存/加并发去凑 |
+| 长会话跑一段时间后**子实例直接消失**，日志 `CUDA error: out of memory` + `in function ggml_cuda_copy_tensor_n ... cudaStreamSynchronize`，Router 报 `exited with status -1073740791` | **不是显存不够，是主机提交（commit）越线**。llama.cpp 保存 slot 状态用钉住的主机页，走的是提交；默认预算 `--cache-ram 8192` + `--ctx-checkpoints 32×68 MiB ≈ 10.1 GiB`，远大于实际余量。`-1073740791`(0xC0000409) = fail-fast abort，**Router 不会自动重拉** | 先跑 [`scripts/commit_probe.py`](./scripts/commit_probe.py) 看提交余量；把 `--cache-ram 1024` + `--ctx-checkpoints 8`（预算降到 1.55 GiB）。**别去降 `n-cpu-moe`**（卸载专家反而更吃提交）。见 §5.8 |
+| 显存明明还剩 1 GiB 多，服务却 OOM | 同上：OOM 的错误位置决定了它是不是显存问题 —— `ggml_cuda_copy_tensor_n` / `cudaStreamSynchronize` 是主机提交，`cuMemSetAccess` / `failed to allocate` 才是显存 | 按错误函数分流排查（§5.8 四条不变量第 4 条） |
+| `--cache-ram` 设成 0 后提交确实降了，但每轮都要等很久 | 0 = 关闭 prompt cache，同前缀下一步**整段重算**（实测 64,088 token × 76 s） | 回到 1024；长会话一条状态 ≈ 862 MiB，1024 刚好装得下 |
+| `--ctx-checkpoints` 和 `--swa-checkpoints` 到底哪个生效 | **同一个选项的别名**（`-ctxcp, --ctx-checkpoints, --swa-checkpoints N`），Router 渲染时会选最后一个别名 | 两个都能写；ini 里看到哪个都等价，不用两处都改 |
+| 有一堆小模型也报「主机侧预算偏大」 | 它们没设 `cache-ram`/检查点，吃的是**默认 8192/32 = 10.1 GiB** | 逐个设 1024/8（小模型一条会话状态只有几十 MiB，1024 绰绰有余）；用 `commit_probe.py --budget` 复核 |
 
 **参考脚本编码现状说明（2026-08-05 修订）**：`references/assets/gemma4-menu-scripts.bat`、`qwen-scripts.bat`、`start-CPU-Toolcall-Launcher.bat` 已统一为 **UTF-8 + 全英文（纯 ASCII）+ 无 chcp**，任意 Windows cmd 可直接运行无乱码（方案 B）。实测教训：UTF-8 中文注释 + `chcp 65001` 的混合脚本在中文 Windows cmd 下会被 GBK 误解析导致命令错乱（如 `llama-server.exe` 被截断成 `erver.exe` 报错），因此参考脚本不再使用中文。用户自建脚本若需中文界面，请用方案 A（GBK 编码 + 删 chcp + 去 emoji）。
 
@@ -878,7 +949,7 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 
 ## 九、Verification Checklist（验证清单）
 
-部署完成后，Agent 自动校验以下八项：
+部署完成后，Agent 自动校验以下各项：
 
 - [ ] **ctx 数值验证**：日志 `n_ctx_slot = <目标值>`（128K→`131072` / 64K→`65536` / 32K→`32768`）
 - [ ] **推理速度**：`tg ≥ 60 t/s`（12B 标准）/ `tg ≥ 85 t/s`（12B QAT 128K）/ `tg ≥ 1500 t/s prompt`（26B）
@@ -894,6 +965,10 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 - [ ] **Router 级参数只出现在 bat 里**：`.bat` 有 `--sleep-idle-seconds` / `--load-mode`，而 ini **没有**同名键（有的话是死参数，会误导）
 - [ ] **改 bat 后重启并核实**：`router_args_probe.ps1` 显示的子实例包含新值（不是"文件里有"就算）
 - [ ] **前缀缓存**：同一上下文第二轮 `cached_tokens ≈ prompt_tokens`，`prompt eval time` 显著下降
+- [ ] **主机提交余量**（MoE 大 ctx + 长会话必备）：`commit_probe.py` 报余量 **≥ 2.5 GiB**，
+      且该条目的 `cache-ram / ctx-checkpoints` 合计 ≤ 2.5 GiB（默认 8192/32 = 10.1 GiB 属越线）
+- [ ] **错误分流口径已对齐**：`ggml_cuda_copy_tensor_n` / `cudaStreamSynchronize` ⇒ 查提交；
+      `cuMemSetAccess` / `failed to allocate` ⇒ 查显存（见 §5.8）
 
 ## 十、技能版本维护 SOP（2026-08-29 新增）
 
@@ -914,4 +989,4 @@ for (auto & [name, preset] : final_presets) { preset.merge(base_preset); }
 ---
 
 **Skill End**
-Agent 执行完成后应输出《部署验证报告》，包含以上八项指标及模型加载状态。
+Agent 执行完成后应输出《部署验证报告》，包含以上各项指标及模型加载状态。

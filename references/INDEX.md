@@ -67,6 +67,7 @@
 | [`20261129`](./sessions/20261129-v110-governance-report.md) | v1.1.0(b12774) 速度倒挂归因：n-cpu-moe/线程定档 `-t 20`、moe-cache 实测负收益、启动器收敛与文档治理 | **64K 变体 n27+t20+MTP4 = 88 t/s**（262K 主档 66.7）；绑核 −9.5%；moe-cache 在本机 −26~−38%；models-dir 参数不继承但无速度影响 | 升级后"preset 比 legacy 慢"、线程/绑核定值、加 64K 快速通道 |
 | [`20261130`](./sessions/20261130-qwen36-q8-mtp-vision-report.md) | **Qwen3.6-35B-A3B UD-Q8_K_XL** 262K + 内置 MTP + 视觉（专题报告体） | **`--spec-draft-n-ubatch 64` = 免费显存（−556 MiB，不掉速）**；MoE 上 n-max 取 2 最快；`n-cpu-moe` 墙 = 34；**图片 token = (边长/32)²，2048² 直接 CUDA OOM**；sleep-idle 卸载实测 | 给视觉模型配图片上限、给内置 MTP 调参、同卡要 262K+视觉、内存吃紧 |
 | [`20261201`](./sessions/20261201-launcher-tuning-ui-report.md) | **给「参数调优中心」加旋钮**（图片 token / Router 级参数）+ 9 个真 bug | **参数先分清「preset / Router / 客户端」三层生效范围**；Router 级参数写 ini 静默无效；改 .bat 要按字节（EOL/续行符/单次出现/注释标记全断言）；「写文件 ≠ 改了状态」 | 给界面加新参数、写启动器生成器、参数生效位置搞不清 |
+| [`20261204`](./sessions/20261204-longctx-oom-commit-report.md) | **长会话 OOM 归因：主机提交（commit）不是显存**（专题报告体） | **`ggml_cuda_copy_tensor_n` + `-1073740791` ⇒ 查提交**；默认 `--cache-ram 8192` + `--ctx-checkpoints 32×68 ≈ 10.1 GiB` 远超实际余量（2.2 GiB）；`1024/8 = 1.55 GiB` 够用且不掉速；`--cache-ram 0` 会丢前缀缓存 | 长会话跑几小时就崩、显存还有却 OOM、要给视觉/长上下文模型定 `cache-ram` |
 
 > 原始数据（Q6 批次）：[`_q6_results.json`](./sessions/_q6_results.json)（18 条实测记录）
 > ＋[`_q6_metadata.json`](./sessions/_q6_metadata.json)（GGUF 元数据基线；入库时脱敏的**快照**）—— 由
@@ -141,6 +142,7 @@
 | [`scripts/router_args_probe.ps1`](../scripts/router_args_probe.ps1) | **反查 Router 实际生效参数**：向运行中的 Router 要 `/models` 的渲染结果（CLI 会覆盖 preset），自动脱敏 api key；只读，不触发 reload |
 | [`scripts/vision_probe.py`](../scripts/vision_probe.py) | **视觉尺寸探针**（纯 stdlib）：噪点 PNG 逐档升分辨率 → 图片 token / 墙钟 / 显存 / 服务是否被打死；`--extra-args "--image-max-tokens 1024"` 对比设上限前后；Qwen3.6 类视觉塔 `图片 token=(边长/32)²` 就是它量的 |
 | [`scripts/router_knobs.py`](../scripts/router_knobs.py) | **Router 级参数编辑器**（纯 stdlib）：`--list` / `--plan` / `--set` 单个启动 bat 上的 `--sleep-idle-seconds` / `--load-mode` / `-t` / `-np` / `--models-max` 等；ASCII 严格、保留原 EOL 与 ` ^`、写后断言单次出现、值未变不写盘、备份加后缀、同步 `[router-knobs]` 注释标记 |
+| [`scripts/commit_probe.py`](../scripts/commit_probe.py) | **主机提交（commit）探针**（纯 stdlib、只读）：打印提交账本（物理 / 页面文件 / 上限 / 已用 / 余量）+ 各 `llama-server` 私有提交（psapi `PrivateUsage`）；`--budget --cache-ram N --ctx-checkpoints N` 直接判配置能不能活；`--sample SECONDS` 抓长会话期间的提交峰值；`--json` 给面板。**长会话 OOM 的第一件工具** |
 | [`scripts/launcher_gen/update_launchers.py`](../scripts/launcher_gen/update_launchers.py) | **启动器生成器**：扫描 → 渲染 3 个菜单 `.bat` + `models-config.ini`；读 `LAUNCHER_DIR` / `CHAT_DIR` |
 | [`scripts/launcher_gen/update-launchers.bat`](../scripts/launcher_gen/update-launchers.bat) | 生成器的 Windows 入口（纯 ASCII） |
 | [`scripts/launcher_gen/llama_hub.py`](../scripts/launcher_gen/llama_hub.py) | 交互式门面：菜单 / `--guide` / `--diagnose` / `--write-docs` |

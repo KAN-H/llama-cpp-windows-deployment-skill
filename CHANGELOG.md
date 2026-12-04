@@ -2,6 +2,38 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.14.0] - 2026-12-04
+
+### Added — 长会话 OOM 的真相：主机提交（commit）不是显存
+- **新增 `scripts/commit_probe.py`**（纯 stdlib、只读、Windows）：打印**提交账本**
+  （物理 / 页面文件 / 提交上限 / 已用 / 余量）+ 各 `llama-server` 的**私有提交**（psapi `PrivateUsage`，
+  不是工作集）；`--budget --cache-ram N --ctx-checkpoints N` 直接判某个配置能不能活；
+  `--sample SECONDS --interval S` 在跑长会话时抓提交峰值；`--json` 给面板。
+  常数为实测值，全部可用 `--checkpoint-mib` / `--session-tokens` / `--safe-mib` / `--reserve-mib` 覆盖。
+- **新增 `references/sessions/20261204-longctx-oom-commit-report.md`**：日志时间轴、两个被排除的假设
+  （显存 / 重载泄漏）、提交账本、`ggml_cuda_copy_tensor_n` 的机制、默认预算推导、
+  「为什么用了几天才炸」、修复 A/B（含 `cache-ram 0` 的反例）、判据表、四条不变量、残余风险。
+- **SKILL.md 新增 §5.8「主机提交（commit）」**：`--cache-ram` / `--ctx-checkpoints` 是主机内存预算；
+  默认 `8192 + 32×~68 MiB ≈ 10.1 GiB`；实测一条 64K 会话状态 861.6 MiB、单个检查点 67.8 MiB；
+  `1024 / 8 = 1.55 GiB` 就够且速度不变；附四条不变量与 `commit_probe.py` 用法。
+
+### Changed
+- §3I 定稿参数表新增 `--cache-ram` / `--ctx-checkpoints` 一行（1024 / 8，指向 §5.8）。
+- §五 标题标注「主机提交见 §5.8」。
+- 触发词新增「长会话 OOM / 提交」一组（含 `ggml_cuda_copy_tensor_n`、`-1073740791`、
+  `cache-ram`、`ctx-checkpoints`、`cudaStreamSynchronize`）。
+- §九 验证清单新增两条：主机提交余量 ≥ 2.5 GiB 且该条目主机侧预算 ≤ 2.5 GiB；
+  错误分流口径（`ggml_cuda_copy_tensor_n` ⇒ 查提交，`cuMemSetAccess` ⇒ 查显存）。
+  同时把「以上八项」改成「以上各项」（清单早就超过 8 条了）。
+- Troubleshooting 新增 5 行：长会话后子实例消失（`ggml_cuda_copy_tensor_n` + `-1073740791`）、
+  「显存还剩 1 GiB 却 OOM」的分流、`cache-ram 0` 丢缓存、`ctx-checkpoints` 与 `swa-checkpoints` 是别名、
+  小模型也吃默认 10.1 GiB 预算。
+
+### Fixed
+- 纠正一个会误判方向的归因：**`CUDA error: out of memory` ≠ 显存不够**。要看错误落在哪个函数 ——
+  `ggml_cuda_copy_tensor_n` / `cudaStreamSynchronize` 是**主机提交**，`cuMemSetAccess` /
+  `failed to allocate` 才是显存。按前者去降 `n-cpu-moe` 反而更糟（卸载专家会增加提交）。
+
 ## [v3.13.0] - 2026-12-01
 
 ### Added — 参数调优界面工程（三层生效范围 / 改 bat 的字节规矩）
