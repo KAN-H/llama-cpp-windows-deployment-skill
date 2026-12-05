@@ -68,7 +68,11 @@
         "non_expert_bytes_gib": 1.29,
         "expert_share_pct": 90.3,
         "per_layer_spread_pct": 0.0,
-        "vram_budget_16gb": {"spare_min_mib": 3072, "min_decode_tps": 35, "source": "user rule 2026-09-13"},
+        "vram_budget_16gb": {
+          "spare_min_mib": 3072,
+          "min_decode_tps": 35,
+          "source": "user rule 2026-09-13"
+        },
         "verified": true,
         "source": "GGUF tensor table 2026-09-13 + user ladder 2026-09-12",
         "note": "experts/active_b are read from GGUF metadata; expert_bytes_per_layer / non_expert_bytes / expert_share come from the GGUF tensor table (read_gguf_tensors) and are the FALLBACK only - at runtime the live table wins, because two checkpoints of the same arch differ (408 vs 481 MiB/layer here). start_ratio seeds estimate_ncpu_moe(); --tune-sweep confirms it."
@@ -126,7 +130,11 @@
         "non_expert_bytes_gib": 1.54,
         "expert_share_pct": 90.2,
         "per_layer_spread_pct": 17.1,
-        "vram_budget_16gb": {"spare_min_mib": 3072, "min_decode_tps": 35, "source": "user rule 2026-09-13"},
+        "vram_budget_16gb": {
+          "spare_min_mib": 3072,
+          "min_decode_tps": 35,
+          "source": "user rule 2026-09-13"
+        },
         "verified": true,
         "source": "GGUF tensor table 2026-09-13 + user ladder 2026-09-12",
         "note": "Same architecture as the QAT profile but a different checkpoint and ~18% more expert bytes per layer - do not copy numbers between the two. per_layer_spread_pct is the (max-min)/max between layers; it is why the budget walks the real cumulative curve instead of N x mean."
@@ -432,7 +440,11 @@
         "non_expert_bytes_gib": 1.58,
         "expert_share_pct": 92.8,
         "per_layer_spread_pct": 31.4,
-        "vram_budget_16gb": {"spare_min_mib": 3072, "min_decode_tps": 35, "source": "user rule 2026-09-13"},
+        "vram_budget_16gb": {
+          "spare_min_mib": 3072,
+          "min_decode_tps": 35,
+          "source": "user rule 2026-09-13"
+        },
         "verified": true,
         "source": "GGUF tensor table 2026-09-13 + user ladder 2026-09-12",
         "note": "layers/experts are always read from GGUF metadata, not from here. n-cpu-moe is derived by estimate_ncpu_moe(). The largest spread of the four local MoE checkpoints (31.4%): mid layers alternate 432/498 MiB and the LAST SIX layers carry 630 MiB each, so the cumulative curve matters most here - N x mean would misplace the wall by ~1 GiB at the safe end."
@@ -454,6 +466,107 @@
           "url": "https://unsloth.ai/docs/models/mtp.md",
           "date": "2026-08-16",
           "verified": "official"
+        }
+      ],
+      "verified": "partial",
+      "arch": "qwen35moe"
+    },
+    {
+      "id": "qwen4-moe",
+      "match": [
+        "qwen4"
+      ],
+      "arch": "qwen4exp",
+      "family": "qwen",
+      "sampling": {
+        "temp": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0
+      },
+      "tool_calling_sampling": {
+        "temp": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0
+      },
+      "non_thinking_sampling": {
+        "temp": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5
+      },
+      "ctx_max": 1048576,
+      "ctx_recommend": 65536,
+      "kv": {
+        "k": "q8_0",
+        "v": "q8_0",
+        "note": "QSA exists on 10 of 40 decoder layers; q8_0 KV at 262K measured ~1.4 GiB on 2026-12-05"
+      },
+      "required_params": {
+        "load-mode": "mmap",
+        "lazy-mode": "on",
+        "parallel": 1,
+        "image-min-tokens": 1024,
+        "image-max-tokens": 1024,
+        "reasoning-format": "deepseek",
+        "reasoning-effort": "high"
+      },
+      "tuned_params": {
+        "override-tensor": "per_layer_token_embd=CPU",
+        "spec-type": "draft-mtp",
+        "spec-draft-n-max": 2,
+        "spec-draft-n-ubatch": 64
+      },
+      "moe": {
+        "is_moe": true,
+        "active_b": 3,
+        "experts_hint": 256,
+        "start_ratio": 0.8,
+        "start_ratio_source": "measured 2026-12-05 @262144: n34 -> 13,178 MiB VRAM / 51.7 t/s / 684 prefill; n32 -> 14,040 MiB; n30 -> 15,164; n28 -> 16,004 (too tight)",
+        "expert_bytes_per_layer_mib": 523,
+        "non_expert_bytes_gib": 2.57,
+        "expert_share_pct": 88.8,
+        "per_layer_spread_pct": 0,
+        "vram_budget_16gb": {
+          "spare_min_mib": 3072,
+          "min_decode_tps": 35,
+          "source": "user rule 2026-09-13"
+        },
+        "verified": true,
+        "source": "GGUF tensor table 2026-12-05 + local ladder 2026-12-05",
+        "note": "40 decoder MoE layers + 1 MTP MoE layer (blk.40). Experts are ~523 MiB/layer. The 10.73 GiB engram is shard 2 (single per_layer_token_embd tensor) and must stream from SSD, never be budgeted as VRAM."
+      },
+      "quant_note": "UD-Q4_K_XL locally = 23.02 GiB main + 10.73 GiB engram + 0.84 GiB mmproj",
+      "weights_gb": 24.7,
+      "notes": [
+        "Auto (fit) must NOT set -ot: tensor overrides make common_fit_params() give up (FND-066). Tuned entries add -ot per_layer_token_embd=CPU + spec-type draft-mtp.",
+        "embedded MTP (no draft file): --spec-type draft-mtp; depth >=2 with parallel >=2 crashes upstream #33673",
+        "QSA KV is small (10/40 layers): 262K q8_0 measured ~1.4 GiB",
+        "thinking sampling 1.0/0.95/20/min_p 0; non-thinking 0.7/0.80/20/presence 1.5",
+        "fit-on + n-cpu-moe are mutually exclusive (FND-066); Auto entry must omit BOTH n-cpu-moe and n-gpu-layers"
+      ],
+      "sources": [
+        {
+          "url": "https://www.modelscope.cn/models/Qwen/Qwen4-35B-A3B",
+          "date": "2026-12-04",
+          "verified": "official"
+        },
+        {
+          "url": "https://unsloth.ai/docs/models/qwen4",
+          "date": "2026-12-04",
+          "verified": "official"
+        },
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/issues/33673",
+          "date": "2026-12-04",
+          "verified": "community"
+        },
+        {
+          "url": "local GGUF metadata + probe 2026-12-05",
+          "date": "2026-12-05",
+          "verified": "measured"
         }
       ],
       "verified": "partial"
@@ -641,7 +754,8 @@
       ],
       "notes": [
         "heretic-MTP variant has built-in MTP head; +74% on CPU measured"
-      ]
+      ],
+      "arch": "qwen35"
     },
     {
       "id": "phi-4-mini",

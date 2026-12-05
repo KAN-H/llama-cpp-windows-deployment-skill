@@ -2,6 +2,39 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.17.0] - 2026-12-05
+
+### Added — Qwen4-35B-A3B（qwen4exp）整档经验
+- **新增 `references/guides/qwen4-35b-a3b-tuning.md`**：16GB 实机档案。262K + n-cpu-moe 34 +
+  内嵌 MTP n-max 2 + `mmap/lazy` engram + `parallel 1` →
+  **decode 60.2 t/s / prefill 686 t/s（64K prompt）/ VRAM 13.2 GB / 提交 32–33 GiB**。
+- **新增 `references/sessions/20261205-qwen4-35b-a3b-tuning-report.md`**：五个根因
+  （分片误判、陈旧子目录键、邻居 profile、CLI load-mode、`[*] ngl` 杀死 fit）与完整改动清单。
+- **SKILL.md §3B 新增 Qwen4 小节**：engram 是 shard 2、MTP 内嵌、`--load-mode mmap`、
+  `--spec-type draft-mtp`、`parallel 1` 红线。
+- **SKILL.md §5.4 补充**：`load-mode` 已从 Router CLI 下沉到 preset 的 `[*]`，
+  否则 per-model `mmap` 无法覆盖。
+- **SKILL.md §6 补充**：内嵌 MTP（`nextn_predict_layers`）与 #33673（深度≥2 + parallel≥2 → CUDA IMA）。
+
+### Changed — 新架构接入流程
+- 部署侧新增 `--arch-probe` / `--add-model` / `--minimal` / `--prune-stale` / `--accept-new-keys`。
+- 未知 arch 不再走 `neighbour` 继承，而是 `auto_layout`（不写 n-cpu-moe / n-gpu-layers，交给 `--fit`）。
+- `model-profiles.json` 的 profile 增加 `arch` 字段；arch 不一致即忽略。
+
+### Fixed — 分片/预算
+- `scan_chat()` 只把 `-00001-of-NNNNN` 当 main；后续 shard 进 `shards`，不再生成两个同名段。
+- `read_gguf_tensors()` 区分 `per_layer_token_embd`（engram）、`.nextn.`（MTP）、`.hc_`（Gated Residual），
+  engram 不再计入 VRAM 预算。
+- **Auto 档不能带 `-ot`**：`-ot` + `--fit` 互斥（FND-066），实测 5.3 t/s / 余 295 MiB；
+  去掉后 46.7 t/s / 余 2.1GB。Q10 用主段 `drop` 清掉旧 ini 残留。
+
+### Known gap
+- `scripts/launcher_gen/` 的**便携副本**尚未同步 2026-12-05 的
+  `--arch-probe` / `--add-model` / `--drop` 改动（部署侧
+  `D:\dev\projects\llama.cpp\launcher` 为准）。本轮已把 `qwen4-moe` 写进
+  `references/assets/model-profiles.json`，便携生成器会忽略新增的 `arch`/`tuned_params`
+  （无害），但不会自动写 mmap/lazy/spec；按 guide 手工补。
+
 ## [v3.16.0] - 2026-12-05
 
 ### Added — key 存储形态的两条硬约束（实测）

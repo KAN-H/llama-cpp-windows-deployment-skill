@@ -68,6 +68,7 @@
 | [`20261130`](./sessions/20261130-qwen36-q8-mtp-vision-report.md) | **Qwen3.6-35B-A3B UD-Q8_K_XL** 262K + 内置 MTP + 视觉（专题报告体） | **`--spec-draft-n-ubatch 64` = 免费显存（−556 MiB，不掉速）**；MoE 上 n-max 取 2 最快；`n-cpu-moe` 墙 = 34；**图片 token = (边长/32)²，2048² 直接 CUDA OOM**；sleep-idle 卸载实测 | 给视觉模型配图片上限、给内置 MTP 调参、同卡要 262K+视觉、内存吃紧 |
 | [`20261201`](./sessions/20261201-launcher-tuning-ui-report.md) | **给「参数调优中心」加旋钮**（图片 token / Router 级参数）+ 9 个真 bug | **参数先分清「preset / Router / 客户端」三层生效范围**；Router 级参数写 ini 静默无效；改 .bat 要按字节（EOL/续行符/单次出现/注释标记全断言）；「写文件 ≠ 改了状态」 | 给界面加新参数、写启动器生成器、参数生效位置搞不清 |
 | [`20261204`](./sessions/20261204-longctx-oom-commit-report.md) | **长会话 OOM 归因：主机提交（commit）不是显存**（专题报告体） | **`ggml_cuda_copy_tensor_n` + `-1073740791` ⇒ 查提交**；默认 `--cache-ram 8192` + `--ctx-checkpoints 32×68 ≈ 10.1 GiB` 远超实际余量（2.2 GiB）；`1024/8 = 1.55 GiB` 够用且不掉速；`--cache-ram 0` 会丢前缀缓存 | 长会话跑几小时就崩、显存还有却 OOM、要给视觉/长上下文模型定 `cache-ram` |
+| [`20261205`](./sessions/20261205-qwen4-35b-a3b-tuning-report.md) | **Qwen4-35B-A3B（qwen4exp）落地 + 新架构接入流程**（专题报告体） | **shard 2 是 engram（`per_layer_token_embd`），不是第二个模型**；CLI `--load-mode` 压过所有段；`[*] n-gpu-layers` 杀死 `--fit`；邻居 profile 是新架构所有怪现象的起点；262K/ncmoe34/MTP2 = **60.2 t/s / 13.2 GB / 提交 33 GiB** | 接新架构模型、Qwen4 参数、生成器改参数 |
 
 > 原始数据（Q6 批次）：[`_q6_results.json`](./sessions/_q6_results.json)（18 条实测记录）
 > ＋[`_q6_metadata.json`](./sessions/_q6_metadata.json)（GGUF 元数据基线；入库时脱敏的**快照**）—— 由
@@ -83,6 +84,7 @@
 | [`mtp-head-grafting.md`](./guides/mtp-head-grafting.md) | 给**没有 MTP head 的微调模型**嫁接官方 head | 实测 **+34.6% 解码**（64.28 → 86.51 t/s，acceptance 0.736）；四个陷阱；**显存代价 = 权重字节 × 3** |
 | [`20260913-moe-offload-community-research.md`](./guides/20260913-moe-offload-community-research.md) | MoE 卸载的**社区现状**调研 | 社区**无最优共识、无可用自动脚本**；但有两个可直接抄的杠杆（`-ub 2048`、`--load-mode none`） |
 | [`qwen38-gsqrco-27b-tuning.md`](./guides/qwen38-gsqrco-27b-tuning.md) | **GSQ-RCO 非均匀量化 + 内置 MTP** 的 16GB 实机调优档案（Qwen3.8-27B） | **CPU 参与断崖**：dense+MTP 下卸 3 层 CPU = -48%（与 MoE 完全相反）；MTP@45K +31.5%/代价 1,536 MiB；GSQ-RCO IQ3_S 任务无损 |
+| [`qwen4-35b-a3b-tuning.md`](./guides/qwen4-35b-a3b-tuning.md) | **Qwen4-35B-A3B（qwen4exp）** 16GB 实机档案：engram、内嵌 MTP、262K | **engram 是 shard 2（10.73 GiB），必须 mmap+lazy+`-ot per_layer_token_embd=CPU`**；262K/ncmoe34/MTP2 = 60.2 t/s、686 prefill、13.2 GB、提交 33 GiB；**n-max≥2 必须 parallel 1（#33673）** |
 | [`version-upgrade-and-vram-budget.md`](./guides/version-upgrade-and-vram-budget.md) | **换 build / 换驱动 / 想开专家缓存**时的判定与验收 | **先量余量再谈参数**：`will leave X >= 2129 MiB` 里 `X−2129` 就是真实富余；<200 MiB = 红线，什么都别加；升级只换二进制、一次只动一个变量 |
 
 ---

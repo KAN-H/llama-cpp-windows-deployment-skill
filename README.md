@@ -18,7 +18,7 @@
 | [`references/assets/start-CPU-Toolcall-Launcher.bat`](./references/assets/start-CPU-Toolcall-Launcher.bat) | CPU-only tool-calling launcher (`-ngl 0`, 128K ctx, 8-model menu) |
 | [`references/assets/router-mode-preset.bat`](./references/assets/router-mode-preset.bat) | Router Mode launcher — `--models-preset` variant (per-model overrides) |
 | [`references/assets/router-mode-simple.bat`](./references/assets/router-mode-simple.bat) | Router Mode launcher — `--models-dir` simple variant |
-| [`references/assets/model-profiles.json`](./references/assets/model-profiles.json) | Curated model parameter knowledge base (18 profiles, 3 with structured `moe` blocks, verified levels) |
+| [`references/assets/model-profiles.json`](./references/assets/model-profiles.json) | Curated model parameter knowledge base (19 profiles, 4 with structured `moe` blocks, verified levels; includes `qwen4-moe` with `arch`/`tuned_params`) |
 | [`references/sessions/20260803-session-experience.md`](./references/sessions/20260803-session-experience.md) | Benchmark data: Qwen3.6-27B 64K tuning, CPU toolcall, 11/11 tool matrix, BAT encoding |
 | [`references/sessions/20260805-session-experience.md`](./references/sessions/20260805-session-experience.md) | Reasoning control (anti-deadloop, `--reasoning-budget`) & GBK safe editing |
 | [`references/sessions/20260806-session-experience.md`](./references/sessions/20260806-session-experience.md) | 26B MTP draft: official Q8_0 vs third-party Q4_0 diagnosis |
@@ -31,17 +31,19 @@
 | [`references/guides/first-time-setup.md`](./references/guides/first-time-setup.md) | **First-time setup** — get llama.cpp release (asset selection) → get models (HF/ModelScope) → self-check → first smoke test |
 | [`references/guides/mtp-head-grafting.md`](./references/guides/mtp-head-grafting.md) | **Built-in MTP head grafting** — full GGUF surgery, four traps, verification protocol |
 | [`references/guides/qwen38-gsqrco-27b-tuning.md`](./references/guides/qwen38-gsqrco-27b-tuning.md) | **GSQ-RCO tuning dossier** — KV ladder, the CPU-offload cliff (-48%), final dual profiles |
+| [`references/guides/qwen4-35b-a3b-tuning.md`](./references/guides/qwen4-35b-a3b-tuning.md) | **Qwen4-35B-A3B (qwen4exp) 16GB dossier** — engram shard, embedded MTP, 262K/ncmoe34/MTP2 = 60.2 t/s, `parallel 1` red line (#33673) |
 | [`references/guides/version-upgrade-and-vram-budget.md`](./references/guides/version-upgrade-and-vram-budget.md) | **Upgrade & VRAM headroom playbook** — read the `will leave X >= 2129 MiB` fit verdict, 3-tier headroom gate, upgrade acceptance + rollback, interleaved A/B protocol |
 | [`scripts/detect.ps1`](./scripts/detect.ps1) | Automated environment diagnostics (PowerShell) |
 | [`scripts/detect.py`](./scripts/detect.py) | Cross-platform diagnostics (Python 3.7+, Windows/Linux/macOS) |
 | [`scripts/moe_bench.ps1`](./scripts/moe_bench.ps1) | **Isolated MoE benchmark harness** — short / 12K-long (prefill + prefix-cache reuse + answer + image) / tool-call modes; prints the fit verdict; four resource gates, stops only its own PID |
 | [`scripts/router_args_probe.ps1`](./scripts/router_args_probe.ps1) | **Effective-args probe** — ask a running Router what `--parallel` / `--n-cpu-moe` it actually rendered (CLI overrides presets); redacts api keys, read-only |
 | [`scripts/vision_probe.py`](./scripts/vision_probe.py) | **Vision size probe** — how large an image can this model take? Ladder of noise PNGs → image tokens / wall time / VRAM / whether the server dies; stdlib only |
-| [`scripts/router_knobs.py`](./scripts/router_knobs.py) | **Router-level flag editor** — change `--sleep-idle-seconds` / `--load-mode` / `-t` / `-np` in a router `.bat` without breaking it: ASCII-strict, keeps EOL and ` ^`, asserts a single occurrence, no-op when unchanged, syncs the `[router-knobs]` marker |
+| [`scripts/router_knobs.py`](./scripts/router_knobs.py) | **Router-level flag editor** — change `--sleep-idle-seconds` / `-t` / `-np` in a router `.bat` without breaking it: ASCII-strict, keeps EOL and ` ^`, asserts a single occurrence, no-op when unchanged, syncs the `[router-knobs]` marker. NOTE: since v1.1.1 `--load-mode` belongs in the preset `[*]`, not the router CLI |
 | [`scripts/commit_probe.py`](./scripts/commit_probe.py) | **Host commit probe** — the *other* memory wall: prints commit limit/used/free (physical + pagefile) and per-process private commit, then judges `--cache-ram` + `--ctx-checkpoints` against it. `--budget` for a dry verdict, `--sample` to catch the peak during a long session; stdlib only |
 | [`scripts/auth_diag_proxy.py`](./scripts/auth_diag_proxy.py) | **401 source finder** — stdlib reverse proxy that logs the IP / class (local / LAN / external) / User-Agent / key fingerprint the server omits; `--scan` replays an existing log, `--port 8092` catches it live. Portable: `--root` / `--key-file` / `--log-file` |
 | [`scripts/rotate_api_key.py`](./scripts/rotate_api_key.py) | **API key rotation** — `--show` / `--check` / `--harden` / `--new-key` / `--scope all`; writes the one key file, scrubs surviving literals, keeps the env var in sync, and locks the file down to the owner + SYSTEM with `icacls` (Windows `chmod 0600` is a no-op). Portable: `--launcher-dir` / `--root` / `--key-file` / `--no-regen`; regeneration uses the current interpreter, no `.venv` assumption |
 | [`references/sessions/20261204-longctx-oom-commit-report.md`](./references/sessions/20261204-longctx-oom-commit-report.md) | **Long-session OOM is commit, not VRAM** — `ggml_cuda_copy_tensor_n` + `-1073740791` diagnosis, the 10.1 GiB default host budget vs 2.2 GiB real headroom, `1024 / 8` fix with A/B numbers, four invariants |
+| [`references/sessions/20261205-qwen4-35b-a3b-tuning-report.md`](./references/sessions/20261205-qwen4-35b-a3b-tuning-report.md) | **Qwen4-35B-A3B rollout + new-arch intake** — shard-2 engram, neighbour-profile trap, CLI `--load-mode` precedence, `[*] n-gpu-layers` vs `--fit`, 5 root causes |
 | [`references/sessions/20261201-launcher-tuning-ui-report.md`](./references/sessions/20261201-launcher-tuning-ui-report.md) | **Turning parameters into UI knobs** — the preset / Router / client three-layer precedence, 9 real bugs found while wiring it, byte-level `.bat` editing rules, a 10-item checklist for adding a tunable |
 | [`references/sessions/20261130-qwen36-q8-mtp-vision-report.md`](./references/sessions/20261130-qwen36-q8-mtp-vision-report.md) | **Qwen3.6-35B-A3B UD-Q8_K_XL 262K + MTP + vision on 16GB** — `spec-draft-n-ubatch` free VRAM, MoE n-max 2 optimum, n-cpu-moe wall 34, image-token OOM wall |
 | [`scripts/launcher_gen/`](./scripts/launcher_gen/README.md) | **Launcher ecosystem generator** — scans models, renders 3 menu `.bat` launchers + `models-config.ini`; portable via `LAUNCHER_DIR` / `CHAT_DIR` |
@@ -55,7 +57,9 @@
 - Configuring **Router Mode** for multi-model switching
 - Optimizing **GPU inference** (RTX 5060 Ti 16GB / Blackwell)
 - Running models in **CPU-only** memory-constrained environments
-- Setting up **MTP speculative decoding** (Gemma 4 / Qwen3.6)
+- Setting up **MTP speculative decoding** (Gemma 4 / Qwen3.6 / Qwen4 embedded head)
+- Deploying **Qwen4-35B-A3B** (`qwen4exp`, engram on SSD, 262K on 16GB)
+- **Onboarding a new architecture** with new flags (arch probe → Auto layout → tune)
 - Tuning **GSQ-RCO non-uniform quant** models (dense + MTP, incl. the CPU-offload cliff)
 - Migrating between **Gemma 4 ↔ Qwen** model families
 - Troubleshooting **OOM** (VRAM **and** host commit), connection issues, or parameter mismatches
