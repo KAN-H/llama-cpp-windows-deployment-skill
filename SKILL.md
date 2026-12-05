@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.16.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-05（key 存储形态定案：文件优先并以 `--api-key-file` 传入使明文不上命令行；`chmod 0600` 在 Windows 是空操作，改用 `icacls` 去继承到「本人 + SYSTEM」；新增 `rotate_api_key.py --harden` 与 ACL 闸门）
+> **版本**: v3.17.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-05（Qwen4 复核：-b/-ub 成对提升 + engram --ple 换精度 + decode 天花板结论；key 存储形态定案：文件优先并以 `--api-key-file` 传入使明文不上命令行；`chmod 0600` 在 Windows 是空操作，改用 `icacls` 去继承到「本人 + SYSTEM」；新增 `rotate_api_key.py --harden` 与 ACL 闸门）
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 
@@ -246,24 +246,38 @@ pause
 **Qwen4-35B-A3B（qwen4exp，2026-12-05 实测，完整档案见
 [`qwen4-35b-a3b-tuning.md`](./references/guides/qwen4-35b-a3b-tuning.md)）**：
 
-- **engram 不是分片**：`-00002-of-00002.gguf` 只有 `per_layer_token_embd.weight`
+- **engram 不是普通分片**：`-00002-of-00002.gguf` 只有 `per_layer_token_embd.weight`
   （10.73 GiB IQ4_NL）。只传 shard 1，并加
-  `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`；不要用 `--load-mode none`
-  （会把 10.7 GiB 读进 RAM/提交）。
+  `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`。
+  **换 engram 精度用 `--ple`**（= `--shard`，b12977 实测）：删掉 shard 2，把
+  `engram-<quant>.gguf_file` 放在模型目录**之外**，preset 里加 `ple = <路径>`。
+  校验：`per_layer_token_embd ... lazy read enabled` + `/health` 200。
+  精度性价比：Q8_0（21.76 GB，KLD −6%）> Q5_1（15.36 GB）；BF16 相对 Q8_0 无收益。
+- **`-b`/`-ub` 必须成对**：`n_ubatch` 超出 `n_batch` 会被**静默 clamp**。262K/n34/MTP2 上
+  ub512 → **ub1024** 让 prefill 672 → **967 t/s**、decode 68.1 → 72.6（+540 MiB 显存）；
+  2048/2048 反而 decode −11% 且显存只剩 1.1 GB。**这是本模型最大的免费 prefill 杠杆。**
+- **再想提 prefill 只能切 `--load-mode none`/`dio`**：967 → **1525/1550 t/s**（+58%），
+  但提交 33 → **49.8 GiB**。47 GiB 物理内存的机器默认仍用 `mmap`，整机专用时再切。
 - **MTP 内嵌**：`blk.40.nextn.*`，`--spec-type draft-mtp`，**没有** `-md` 草稿文件。
 - **`parallel 1` 是硬约束**：`draft-mtp` n-max≥2 + `parallel≥2` 会 CUDA illegal memory access
-  （上游 #33673）；n-max 2 在本机比 1 快 16%（60.2 vs 51.7 t/s），但只在 parallel 1 下成立。
+  （上游 #33673）；n-max 2 在本机比 1 快 16%，n-max 3 与 2 打平（接受率掉到 0.42）。
 - **n-cpu-moe 用 34**：262K 下 n32=14,040 MiB 只剩 2.3GB，视觉请求会撞墙；n34=12,916 MiB（余 3.4GB）。
   `-ngl 99` 仍要写（与 n-cpu-moe 并存），但 Auto 档不能写 ngl，否则 `--fit` 不跑。
 - **Auto 档不能带 `-ot`**：`-ot per_layer_token_embd=CPU` 与 `--fit` 互斥（FND-066），
   实测会把 23GB 权重全塞进 16GB 卡（VRAM 16,016 / 余 295 / **5.3 t/s**）；去掉后
   VRAM 14,202 / 余 2.1GB / **46.7 t/s**。`-ot` 只用于已经测过 n-cpu-moe 的 Tuned 档。
+  另外：带 `-ot`/`n-cpu-moe` 时 fit 只做投影，**投影越线就 abort、模型根本不加载** ——
+  `--fit-ctx` 是"允许缩到的最小 ctx"，不是显存保险。
 - **采样**：thinking `1.0/0.95/20/min_p 0`；non-thinking `0.7/0.80/20/presence 1.5`；
   `--reasoning-format deepseek --reasoning-effort high`。
 - **视觉**：`--image-min-tokens 1024 --image-max-tokens 1024`；升级后先跑一张图
   （旧 build 有 #30307：qwen4exp + MTP + mmproj 图像 abort）。
-- 实测：262K / ncmoe34 / MTP2 → **decode 60.2 t/s、prefill 686 t/s（64K prompt）、
-  VRAM 13.2GB、提交 32–33 GiB**；90K prompt prefill 548 t/s，同前缀第二问 2.0 s。
+- 实测（16.5K prompt，b1024/ub1024）：262K / ncmoe34 / MTP2 → **decode 72.6 t/s、
+  prefill 967 t/s、VRAM 13.7 GB、提交 33 GiB**。
+- **decode 别指望 100+**：专家卸载 34→26 层只从 72.6 到 84.6，20 层时显存打满反而 77.9；
+  `-t 8` 更慢。瓶颈是 CPU 侧专家的内存带宽。同 build 的 **RTX 5090 32GB** 在 44K prompt 也只有
+  decode 62.8；网上 130–160 t/s 的截图是 **Strata**（独立引擎，全部专家吃满 23 GiB 显存，需 32GB 卡，
+  在 12GB RTX 5070 上只有 7–8.5 t/s）。
 
 #### 3C：Phi-4-mini CPU 推理（9GB 内存受限场景）
 
@@ -869,7 +883,7 @@ python scripts\commit_probe.py --sample 120 --interval 0.5         # 跑长会�
 | 显存代价 | **≈头权重字节 × 3**（实测 0.49 GiB 权重 → 1,652 MiB）；原因是 `blk.40` 专家**不被 `--n-cpu-moe` 覆盖** + draft 自己的 KV / compute / graph |
 | **显存可调** | ⭐ **`--spec-draft-n-ubatch 64`**：草稿上下文的物理批默认 = 主 ubatch，但 MTP 每步只要 `n-max+1` 个 token ⇒ 调小直接省显存。实测 Q8_K_XL：默认(1024) 15,532 → **64 时 14,976（−556 MiB）**，decode/接受率不变；32 只再省 18（地板）。**这是 16GB 卡上唯一「免费」的显存来源** |
 | **n-max 不是越大越好** | MoE 带宽受限时曲线是 **1→53.1 / 2→57.4 / 3→56.1 / 4→55.4**：每多验一个草稿 token 就多一次 CPU 专家前向。**MoE 取 2；dense（qwen35 27B 等）才取 3–4** |
-| **Qwen4 内嵌 MTP（qwen4exp）** | `blk.40` 是**一整块** MoE（0.55 GiB），不是普通 nextn 小头；64K 下 MTP1 比无 MTP 只多 **332 MiB**，不适用「×3」估算。实测 262K：n-max 1→2 = **51.7→60.2 t/s（+16%）**，接受率 0.97→0.73。⚠️ **n-max≥2 时 `--parallel` 必须 1**（#33673：双槽 + 深度≥2 → CUDA illegal memory access） |
+| **Qwen4 内嵌 MTP（qwen4exp）** | `blk.40` 是**一整块** MoE（0.55 GiB），不是普通 nextn 小头；64K 下 MTP1 比无 MTP 只多 **332 MiB**，不适用「×3」估算。实测 262K（ub1024）：n-max 1→2 是 **+16%**，n-max 2→3 打平（接受率 0.52→0.42），所以取 2。⚠️ **n-max≥2 时 `--parallel` 必须 1**（#33673：双槽 + 深度≥2 → CUDA illegal memory access） |
 | 社区微调版无 head？” | ✅ **可以嫁接** → [`./references/guides/mtp-head-grafting.md`](./references/guides/mtp-head-grafting.md)（含两个 bug、四个陷阱、验证协议） |
 
 > ⚠️ **“模型能加载” ≠ “投机在跑”** —— 缺少 `nextn_predict_layers` 时模型照样加载成功，

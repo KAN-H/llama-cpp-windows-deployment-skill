@@ -4,6 +4,22 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
 
 ## [v3.17.0] - 2026-12-05
 
+### Added — Qwen4 复核（同日实机 A/B）
+- **`-b`/`-ub` 必须成对**：`n_ubatch` 超出 `n_batch` 会被静默 clamp。262K/n34/MTP2 上
+  ub512 → ub1024 让 prefill **672 → 967 t/s（+44%）**、decode 68.1 → 72.6，只多 540 MiB 显存；
+  b2048/ub2048 反而 decode −11%、显存只剩 1.1 GB。
+- **`--load-mode none`/`dio` 是第二个 prefill 杠杆**：967 → 1525/1550 t/s（+58%），
+  但提交 33 → 49.8 GiB；47 GiB 物理内存的机器默认仍用 `mmap`。
+- **decode 天花板结论**：专家卸载 34→26 层只到 84.6 t/s（+16%），20 层时显存打满反而 77.9；
+  `-t 8` 更慢。瓶颈是 CPU 侧专家带宽，不是缺参数。同 build 的 RTX 5090 32GB 在 44K prompt 上
+  decode 也只有 **62.8**；网上 130–160 t/s 来自 **Strata**（独立引擎，专家全部驻显存，需 32GB 卡，
+  12GB RTX 5070 上只有 7–8.5 t/s）。
+- **新增 `--ple` engram 换精度流程**（同义 `--shard`）：删 shard 2 → engram 文件放模型目录之外 →
+  preset 加 `ple = <路径>`。b12977 实测通过（`per_layer_token_embd ... lazy read enabled`）。
+  精度性价比 Q8_0（KLD −6%）> Q5_1；BF16 相对 Q8_0 无收益。
+- **更正**：`--fit-ctx` 只是 fit 允许缩到的最小 ctx，不是显存保险；带 `-ot`/`n-cpu-moe` 时
+  投影越线即 `abort`，模型不会加载。旧稿 90K prefill 548 t/s 那次 argv 是 MTP **n-max 1**。
+
 ### Added — Qwen4-35B-A3B（qwen4exp）整档经验
 - **新增 `references/guides/qwen4-35b-a3b-tuning.md`**：16GB 实机档案。262K + n-cpu-moe 34 +
   内嵌 MTP n-max 2 + `mmap/lazy` engram + `parallel 1` →
@@ -31,7 +47,7 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
 ### Known gap
 - `scripts/launcher_gen/` 的**便携副本**尚未同步 2026-12-05 的
   `--arch-probe` / `--add-model` / `--drop` 改动（部署侧
-  `D:\dev\projects\llama.cpp\launcher` 为准）。本轮已把 `qwen4-moe` 写进
+  `<部署仓库>\launcher` 为准）。本轮已把 `qwen4-moe` 写进
   `references/assets/model-profiles.json`，便携生成器会忽略新增的 `arch`/`tuned_params`
   （无害），但不会自动写 mmap/lazy/spec；按 guide 手工补。
 
