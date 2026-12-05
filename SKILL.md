@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.15.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-05（技能载荷新增两个可移植运维脚本：`auth_diag_proxy.py` 定位 401 来源、`rotate_api_key.py` 轮换 key；部署路径全部用 `--root` / `--key-file` / `--log-file` / `--no-regen` 与环境变量覆盖；新增 §6D 主题提交与索引、可移植性自检）
+> **版本**: v3.16.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-05（key 存储形态定案：文件优先并以 `--api-key-file` 传入使明文不上命令行；`chmod 0600` 在 Windows 是空操作，改用 `icacls` 去继承到「本人 + SYSTEM」；新增 `rotate_api_key.py --harden` 与 ACL 闸门）
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 
@@ -487,7 +487,24 @@ llm = ChatOpenAI(
 
 **401 排查与 key 轮换（可移植脚本，2026-12-05 新增）**：
 - 服务端日志对拒绝的 key 只有一行 `W srv operator(): unauthorized: Invalid API Key`，**没有 IP / UA / 路径**（`-lv` 也不补）。用 [`scripts/auth_diag_proxy.py`](./scripts/auth_diag_proxy.py)：`--scan <log>` 回放已有日志的 unauthorized 时间线；要抓现行就 `--port 8092` 起个 stdlib 反向代理，401 会打印来源 IP、归属（本机 / 局域网 / 外网）、User-Agent、携带 key 与当前有效 key 的指纹对比。所有路径可覆盖：`--root` / `--key-file` / `--log-file`，对应环境变量 `LLAMA_ROOT` / `LLAMA_KEY_FILE` / `LLAMA_LOG_FILE`。
-- 换 key 用 [`scripts/rotate_api_key.py`](./scripts/rotate_api_key.py)：`--launcher-dir` / `--key-file` / `--no-regen`；`--show` 看当前 key 来源（env 会覆盖文件），`--check` 只扫描、返回 1 表示旧 key 还以字面量留在 live 文件里，`--scope all` 连 `plan/`、`logs/`、`backup/` 副本一起清。重新生成用**当前解释器**并只找 `update_launchers.py` / `update-launchers.bat`，找不到就跳过 —— 不再硬依赖 `.venv`。
+- 换 key 用 [`scripts/rotate_api_key.py`](./scripts/rotate_api_key.py)：`--launcher-dir` / `--key-file` / `--no-regen`；`--show` 看当前 key 来源，`--check` 只扫描、返回 1 表示旧 key 还以字面量留在 live 文件里，`--scope all` 连 `plan/`、`logs/`、`backup/` 副本一起清。重新生成用**当前解释器**并只找 `update_launchers.py` / `update-launchers.bat`，找不到就跳过 —— 不再硬依赖 `.venv`。
+
+**key 的存储形态：文件优先 + 不上命令行（2026-12-05 实测）**：
+- **别指望换文件格式**（JSON / YAML / 加密）能提升安全性：`llama-server` 启动时终究要拿到明文，真正决定暴露面的是**明文最终去了哪**。
+- **头号漏洞是命令行**：Router 会把自己收到的 CLI 参数 merge 进每个子实例，所以 `--api-key "<值>"` 会把密钥写进**每个 llama-server 进程的命令行**，本用户下任何程序都能用 `Get-CimInstance Win32_Process` 读到。改成 `--api-key-file "<绝对路径>"`（本 build 支持，env `LLAMA_ARG_API_KEY_FILE`）即可，值只留在文件里：
+  ```bat
+  set "KEY_FILE=%~dp0api-key.txt"
+  set "AUTH_ARG="
+  if exist "%KEY_FILE%" (
+      llama-server.exe --help 2>&1 | findstr /c:"--api-key-file" >nul
+      if not errorlevel 1 set AUTH_ARG=--api-key-file "%KEY_FILE%"
+  )
+  if not defined AUTH_ARG if defined LLAMA_API_KEY set AUTH_ARG=--api-key "%LLAMA_API_KEY%"
+  ```
+  先探一次 `--help` 再决定，老 build 自动退回 `--api-key`，不会启动失败。
+- **二号漏洞是文件权限**：`os.chmod(0o600)` 在 Windows 上**是空操作**（只翻只读位），新建的 `api-key.txt` 会继承父目录 ACL —— 实测带 `BUILTIN\Users:(I)(RX)`，**本机所有登录用户可读**。用 `icacls "<file>" /inheritance:r /grant:r "*<你的SID>:(F)" "*S-1-5-18:(F)"` 收紧，`rotate_api_key.py --harden` 已内置。
+- **环境变量不比文件安全**（`setx` 把明文写进注册表 `HKCU\Environment`，同用户进程可读），它的价值只是"项目目录里不多一份副本"。两处并存时容易互相遮蔽：脚本现在**文件优先**，`--check` 会报"env 与文件不一致"。
+- 判定口径：`icacls` 输出里**没有 `(I)` 标记**且只剩 2 条 ACE（你自己 + SYSTEM）才算收好；不要用组名匹配，组名是本地化的。
 
 ### Step 5：Tool Calling 工具调用（内置，无需安装）⭐ 2026-08-03 实测
 
@@ -990,6 +1007,8 @@ python scripts\commit_probe.py --sample 120 --interval 0.5         # 跑长会�
 - [ ] **401 来源可定位**：`auth_diag_proxy.py --scan <log>` 能列出 unauthorized 时间线；
       需要 IP 时用 `--port 8092` 起代理复现，按来源汇总里没有「外网」误报
 - [ ] **key 无字面副本**：`rotate_api_key.py --check` 返回 0（live 文件 0 处旧 key 字面量）
+- [ ] **key 不在命令行上**：子实例用 `--api-key-file`，`Get-CimInstance Win32_Process` 里看不到 `sk-...`
+- [ ] **key 文件只对本人 + SYSTEM 可读**：`icacls` 输出无 `(I)` 继承标记；否则 `rotate_api_key.py --harden`
 
 ## 十、技能版本维护 SOP（2026-08-29 新增）
 

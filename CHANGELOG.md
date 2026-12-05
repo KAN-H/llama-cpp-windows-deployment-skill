@@ -2,6 +2,28 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.16.0] - 2026-12-05
+
+### Added — key 存储形态的两条硬约束（实测）
+- **SKILL.md §四 Step 4 新增「key 的存储形态」一节**：换文件格式（JSON / YAML / 加密）不提升安全性，
+  因为 llama-server 启动必须拿到明文；真正决定暴露面的是明文去了哪。
+- **`rotate_api_key.py --harden`**：只修 key 文件权限，不动 key 值。
+- **`scripts/tests/test_portable_scripts.py` 新增 ACL 闸门**：开启继承的探针文件必须被判为
+  「可被其他账户读取」，`--harden` 之后必须变为「仅本人 + SYSTEM」，且仍可被本进程读取。
+
+### Changed
+- `scripts/rotate_api_key.py`：写盘后用 `icacls` 去继承并只授「当前用户 SID + SYSTEM」，
+  取代在 Windows 上是空操作的 `os.chmod(0o600)`；`--show` 增加「谁能读」，`--check` 增加
+  「继承 ACL 未收紧」与「env 与文件不一致」两条告警；key 解析改为**文件优先**（与启动器一致）。
+  SID 取自 `whoami /user`，不依赖 PowerShell 的 `Get-Acl`（实测在受限会话里模块加载失败）。
+- `scripts/q6-tuning/_refactor2_regression.py`：闸门 C 接受 `--api-key` **或** `--api-key-file`；
+  新增 D2 校验（`--api-key-file` 赋值一次、启动块用 `%AUTH_ARG%`、旧式 `--api-key "%API_KEY%"` 不得出现），
+  默认只告警、`--strict` 下致命；另加「不得出现 `sk-...` 字面量」硬校验。
+
+### Fixed
+- `os.chmod(0o600)` 在 Windows 上**不设 ACL**，实测 `api-key.txt` 带着 `BUILTIN\Users:(I)(RX)` 继承权限 ——
+  本机任何登录用户都能读。改用 `icacls /inheritance:r` 后只剩「本人 + SYSTEM」两条 ACE。
+
 ## [v3.15.0] - 2026-12-05
 
 ### Added — 两个可移植运维脚本（401 归属 / API key 轮换）

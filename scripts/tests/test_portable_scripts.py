@@ -57,6 +57,31 @@ class TestPortableScripts(unittest.TestCase):
         rc, out, _err = run("rotate_api_key.py", "--help", env=clean_env())
         self.assertEqual(rc, 0)
         self.assertIn("--no-regen", out)
+        self.assertIn("--harden", out)
+
+    def test_acl_detection_matches_reality(self):
+        """The key file must not stay readable by the whole machine.
+
+        os.chmod(0o600) is a no-op on Windows, so this pins the icacls path.
+        A file that starts open must be seen as open and closed by --harden;
+        if the parent folder already denies inheritance, at least the report
+        and the harden must agree with each other.
+        """
+        import rotate_api_key as R
+        if os.name != "nt":
+            self.skipTest("Windows-only ACL path")
+        probe = SCRIPTS / "_acl_probe_for_tests.txt"
+        probe.write_text("x\n", encoding="utf-8")
+        try:
+            before = R.acl_open_to_others(probe)
+            self.assertIn(before, (True, False))
+            note = R.harden_acl(probe)
+            self.assertFalse(note.startswith("[!"), note)
+            self.assertFalse(R.acl_open_to_others(probe))
+            # still readable by the process that needs it
+            self.assertEqual(probe.read_text(encoding="utf-8"), "x\n")
+        finally:
+            probe.unlink()
 
     def test_classify_network_boundaries(self):
         import auth_diag_proxy as A

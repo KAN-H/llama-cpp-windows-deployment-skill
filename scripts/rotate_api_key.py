@@ -11,11 +11,14 @@ machinery for a string, and it left the key in `git`-tracked files.
 The architecture is now **one indirection**: every launcher resolves the key at
 run time, in this order -
 
-    1. environment variable  LLAMA_API_KEY
-    2. the key file         <launcher-dir>\\api-key.txt   (git-ignored, one line)
+    1. the key file         <launcher-dir>\\api-key.txt   (git-ignored, one line)
+                            passed as `--api-key-file`, so the value never
+                            appears on a command line
+    2. environment variable LLAMA_API_KEY           (fallback, `--api-key`)
 
 so rotation is "write one small file". Nothing else holds the value, and
-`--check` proves it.
+`--check` proves it. The file is also ACL-restricted to the owner + SYSTEM,
+because `os.chmod(0o600)` does not mean that on Windows.
 
 Modes
 -----
@@ -25,6 +28,7 @@ Modes
                                                  # surviving literal
   python rotate_api_key.py --launcher-dir ... --show       # where does the key come from now?
   python rotate_api_key.py --launcher-dir ... --check      # scan only, change nothing
+  python rotate_api_key.py --launcher-dir ... --harden     # fix key file permissions only
   python rotate_api_key.py --launcher-dir ... --new-key K  # use your own key
   python rotate_api_key.py --launcher-dir ... --scope all  # also rewrite history
                                                  # copies (plan/, logs/, backup/) - slow
@@ -107,6 +111,80 @@ def mask(key):
     return "{}...{}({}B)".format(key[:7], key[-4:], len(key))
 
 
+# Broad principals are reported by localized names (icacls prints
+# "VORDEFINIERT\Benutzer", not "BUILTIN\Users"), so nothing here matches text.
+# The invariant that *is* locale-proof: after /inheritance:r the DACL carries no
+# inherited ACE (icacls marks those with "(I)"), and it holds exactly the
+# owner's ACE plus SYSTEM's.
+
+
+def _icacls(path):
+    return subprocess.run(["icacls", str(path)],
+                          capture_output=True, text=True).stdout
+
+
+def current_user_sid():
+    """The caller's SID, from `whoami /user` (no PowerShell module needed)."""
+    out = subprocess.run(["whoami", "/user"], capture_output=True,
+                         text=True).stdout
+    m = re.search(r"(S-1-5-(?:\d+-)+\d+)", out)
+    return m.group(1) if m else ""
+
+
+def acl_state(path):
+    """(ace_count, inherited_count, text) for `path`, or None if unreadable."""
+    text = _icacls(path)
+    if not text.strip():
+        return None
+    aces = [ln for ln in text.splitlines()[1:]
+            if ":" in ln and "Successfully" not in ln and ln.strip()]
+    return len(aces), sum(1 for ln in aces if "(I)" in ln), text
+
+
+def acl_open_to_others(path):
+    """True = a broad audience can read it, None = could not tell."""
+    state = acl_state(path)
+    if state is None:
+        return None
+    return state[1] > 0
+
+
+def harden_acl(path):
+    """Restrict the key file to the owner + SYSTEM.
+
+    os.chmod(0o600) is a no-op on Windows - it only flips the read-only bit -
+    so the inherited ACE kept the key readable by every local account.
+    """
+    if os.name != "nt":
+        try:
+            os.chmod(path, 0o600)
+        except OSError as exc:
+            return "[!] chmod failed: {}".format(exc)
+        return "mode 0600"
+    sid = current_user_sid()
+    if not sid:
+        return "[!] could not resolve the current user SID (whoami /user)"
+    # Grant first, drop inheritance second. The other order can leave the file
+    # with no ACE for its own owner, i.e. unreadable to the process that needs it.
+    for args in (["/grant:r", "*{}:(F)".format(sid), "*S-1-5-18:(F)"],
+                 ["/inheritance:r"]):
+        proc = subprocess.run(["icacls", str(path)] + args,
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            return "[!] icacls {} failed: {}".format(
+                args[0], (proc.stderr or proc.stdout).strip()[:120])
+    state = acl_state(path)
+    if state is None:
+        return "[!] could not read the DACL back - verify with: icacls \"{}\"".format(path)
+    count, inherited, _text = state
+    if inherited:
+        return "[!] {} inherited ACE(s) remain - broad access not removed".format(
+            inherited)
+    if count > 2:
+        return "[!] {} ACE(s) remain, expected owner + SYSTEM".format(count)
+    return "owner + SYSTEM only"
+
+
 def new_key():
     # 32 chars of [A-Za-z0-9]: safe inside `set "API_KEY=..."` and in a URL,
     # no characters that need quoting on a command line.
@@ -152,14 +230,19 @@ def scan(base, key, include_history=False):
 
 
 def resolve_key():
-    """(key or None, human readable source). Mirrors what the .bat files do."""
-    env = os.environ.get("LLAMA_API_KEY")
-    if env:
-        return env.strip(), "environment variable LLAMA_API_KEY"
+    """(key or None, human readable source). Mirrors what the .bat files do.
+
+    The key file wins: the launcher passes it as --api-key-file so the value
+    never lands on a command line. The env var is the fallback for a machine
+    that has no file yet.
+    """
     if KEY_FILE.exists():
         raw = KEY_FILE.read_text(encoding="utf-8", errors="replace").strip()
         if raw:
             return raw, str(KEY_FILE)
+    env = os.environ.get("LLAMA_API_KEY")
+    if env:
+        return env.strip(), "environment variable LLAMA_API_KEY"
     return None, "(not configured)"
 
 
@@ -192,6 +275,16 @@ def cmd_show():
     say()
     say("  launcher key file : {}{}".format(
         KEY_FILE, "" if KEY_FILE.exists() else "   (missing)"))
+    if KEY_FILE.exists():
+        if os.name == "nt":
+            open_to_others = acl_open_to_others(KEY_FILE)
+            say("  who can read it   : {}".format(
+                "unknown (icacls gave nothing)" if open_to_others is None
+                else "[!] inherited ACL - any local account"
+                if open_to_others else "owner + SYSTEM"))
+        else:
+            say("  who can read it   : posix mode {:o}".format(
+                KEY_FILE.stat().st_mode & 0o777))
     say("  exit code 0 means only that this command ran.")
     return 0
 
@@ -203,6 +296,28 @@ def cmd_check():
     say("  active key : {}  from {}".format(mask(key), src))
     if not key:
         return 2
+    # The launcher prefers the file, so a stale env var can no longer "win" --
+    # it just sits there looking authoritative. Say so instead of hiding it.
+    env = (os.environ.get("LLAMA_API_KEY") or "").strip()
+    if env and KEY_FILE.exists():
+        try:
+            filed = KEY_FILE.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            filed = ""
+        if filed and filed != env:
+            say("  [!] env LLAMA_API_KEY != {}  -  the launcher uses the FILE, "
+                "so the env value is stale".format(KEY_FILE.name))
+            say("      fix: reopen the shell after `setx`, or re-run this "
+                "script to resync both")
+    if os.name == "nt" and KEY_FILE.exists():
+        open_to_others = acl_open_to_others(KEY_FILE)
+        if open_to_others:
+            say("  [!] the key file inherits a DACL that any local account can "
+                "read")
+            say("      fix: python rotate_api_key.py --harden")
+        elif open_to_others is None:
+            say("  [!] could not read the key file DACL - check by hand: "
+                "icacls \"{}\"".format(KEY_FILE))
     live = [(p, n) for p, n in scan(ROOT_DIR, key, include_history=False)
             if p != KEY_FILE]
     if live:
@@ -265,6 +380,9 @@ def main(argv=None):
                     help="print the active key (masked) and where it comes from")
     ap.add_argument("--check", action="store_true",
                     help="scan for literal copies, change nothing")
+    ap.add_argument("--harden", action="store_true",
+                    help="only fix the key file permissions (owner + SYSTEM), "
+                         "leave the key value alone")
     ap.add_argument("--new-key", default="", metavar="KEY",
                     help="use this key instead of generating one")
     ap.add_argument("--scope", choices=("live", "all"), default="live",
@@ -296,6 +414,20 @@ def main(argv=None):
         return cmd_show()
     if args.check:
         return cmd_check()
+    if args.harden:
+        say()
+        say("=== key file permissions ===")
+        if not KEY_FILE.exists():
+            say("  [X] no key file at {}".format(KEY_FILE))
+            return 2
+        say("  {}: {}".format(KEY_FILE, harden_acl(KEY_FILE)))
+        key, _src = resolve_key()
+        if key and key not in (KEY_FILE.read_text(
+                encoding="utf-8", errors="replace").strip(),):
+            say("  [!] the file does not hold the key the launcher resolves - "
+                "run this script without --harden to rotate and resync")
+            return 1
+        return 0
 
     old, old_src = resolve_key()
     say()
@@ -329,11 +461,8 @@ def main(argv=None):
     else:
         KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
         KEY_FILE.write_text(target + "\n", encoding="utf-8")
-        try:
-            os.chmod(KEY_FILE, 0o600)
-        except OSError:
-            pass
         say("  [3/5] wrote {} (one line, git-ignored)".format(KEY_FILE))
+        say("        permissions: {}".format(harden_acl(KEY_FILE)))
 
     # Keep the two sources in sync. The .bat files prefer the env var, so a
     # stale env var would silently shadow the file the user just rotated - the

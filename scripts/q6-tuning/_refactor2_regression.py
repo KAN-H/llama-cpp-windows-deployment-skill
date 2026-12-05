@@ -8,7 +8,8 @@ Checks (all must pass before AND after any regeneration):
   A. no entry body contains an empty line inside a `^` continuation
      (FND-014 - cmd.exe silently drops every arg after such a blank line)
   B. every `goto` label is unique per launcher
-  C. every body that launches llama-server.exe declares --port and --api-key
+  C. every body that launches llama-server.exe declares --port and an auth
+     argument (--api-key or --api-key-file)
   D. --strict only: models-config.bat passes --models-max exactly once
      (CON-006; owned by Phase 3 TASK-020, advisory until then)
   E. MoE / --fit regressions - pinned because every one of them shipped, and
@@ -48,7 +49,8 @@ REGISTRY = LAUNCHER_DIR / "launcher-models.json"
 MODELS_CONFIG = LAUNCHER_DIR / "models-config.bat"
 
 BLANK_CONT_RE = re.compile(r"\^[ \t]*\r?\n[ \t]*\r?\n")
-REQUIRED_ARGS = ("--port", "--api-key")
+REQUIRED_ARGS = ("--port",)
+AUTH_ARGS = ("--api-key", "--api-key-file")
 
 # --- E group patterns. Deliberately written as "whitespace then the flag" so a
 # `REM` line cannot be mistaken for a real argument; executable() strips those
@@ -383,13 +385,18 @@ def main():
                     "{}: entry '{}' has a blank line inside a caret "
                     "continuation (body line {})".format(script, label, line_no))
 
-            # --- C. launcher must carry --port / --api-key
+            # --- C. launcher must carry --port and an auth argument
             if "llama-server.exe" in body:
                 for arg in REQUIRED_ARGS:
                     if arg not in body:
                         problems.append(
                             "{}: entry '{}' launches llama-server.exe but "
                             "has no {}".format(script, label, arg))
+                if not any(a in body for a in AUTH_ARGS):
+                    problems.append(
+                        "{}: entry '{}' launches llama-server.exe but has "
+                        "neither {}".format(
+                            script, label, " nor ".join(AUTH_ARGS)))
 
     # --- D. models-config.bat: router launcher hygiene
     if MODELS_CONFIG.exists():
@@ -418,8 +425,35 @@ def main():
                             "API_KEY from the registry - key check skipped "
                             "(FND-021)")
         elif want_key not in exe:
-            problems.append("models-config.bat: --api-key is not the shared "
-                            "key (FND-021)")
+            problems.append("models-config.bat: does not resolve the key the "
+                            "registry uses ({}) (FND-021)".format(want_key))
+        # A literal is the one thing that must never appear here, whatever the
+        # registry says: it would survive a rotation and leak into every backup.
+        literal = re.search(r"sk-[A-Za-z0-9_\-]{12,}", exe)
+        if literal:
+            problems.append("models-config.bat: hardcoded API key literal "
+                            "({}...) - it must only live in api-key.txt".format(
+                                literal.group(0)[:7]))
+        # --- D2. the key must never reach a command line (2026-12-05)
+        # The Router merges its own CLI args into every child instance, so
+        # `--api-key <value>` puts the secret on the command line of every
+        # llama-server process this user runs - readable by any of their
+        # programs via Get-CimInstance / Task Manager. --api-key-file keeps
+        # the value in the file. Advisory: pass --strict to make it fatal.
+        for needle, want, msg in (
+            ('set AUTH_ARG=--api-key-file "', 1,
+             "models-config.bat: expected exactly one --api-key-file "
+             "assignment, found {}"),
+            ("%AUTH_ARG%", 1,
+             "models-config.bat: the launch block must use %AUTH_ARG%, "
+             "found it {} time(s)"),
+            ('--api-key "%API_KEY%"', 0,
+             'models-config.bat: the old --api-key "%API_KEY%" form still '
+             "appears {} time(s) - that is the leak this guard exists for"),
+        ):
+            n = exe.count(needle)
+            if n != want:
+                (problems if args.strict else warnings).append(msg.format(n))
     else:
         problems.append("models-config.bat not found: {}".format(MODELS_CONFIG))
 
@@ -469,7 +503,7 @@ def main():
         len(reg["launchers"]), total))
     print("  [OK] no blank-line caret continuation")
     print("  [OK] goto labels unique")
-    print("  [OK] --port / --api-key present in every launch block")
+    print("  [OK] --port + --api-key/--api-key-file present in every launch block")
     print("  [OK] no -fittarget, no deprecated --no-mmap")
     print("  [OK] every MoE block agrees with preset-overrides.json")
     print("  [OK] no --fit beside --n-cpu-moe, no -ngl beside --fit on")
