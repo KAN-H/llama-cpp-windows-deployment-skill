@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.17.1 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-05（Qwen4 复核：-b/-ub 成对提升 + engram --ple 换精度 + decode 天花板结论；key 存储形态定案：文件优先并以 `--api-key-file` 传入使明文不上命令行；`chmod 0600` 在 Windows 是空操作，改用 `icacls` 去继承到「本人 + SYSTEM」；新增 `rotate_api_key.py --harden` 与 ACL 闸门）
+> **版本**: v3.17.2 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12977 | **更新**: 2026-12-05 复核纠错（engram "删 shard2" 会打断共用同一主模型的 Auto 档；fit `abort` ≠ 不加载；`-b/-ub` 的 clamp 归因不成立；Qwen3.6 的 944 t/s 属"262K + 无 MTP"档；跨量化阶梯标注为估算；`--moe-cache-mib` 在 64K 复测仍为 −14%~−30% decode）。前序：Qwen4 落地 + 便携生成器补齐新架构接入（`--arch-probe` / `--add-model` / 分片识别）
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 
@@ -241,7 +241,7 @@ pause
 **Qwen3.6-35B-A3B-MTP 脚本要点**：
 - **删除** `--model-draft`、`--gpu-layers-draft`
 - `--spec-draft-n-max 3`（5060Ti 16GB 推荐，可试 4）
-- context 上限 32K（拉 64K 需降 KV 到 q4_0）
+- context 上限取决于量化档：Q4_K 档按 32K 起步稳妥；**UD-Q8_K_XL 在 16GB 上用 `n-cpu-moe 34` + q8_0 KV 实测可开到 262K**（见 §3I），不要把 32K 当成这一族的天花板
 
 **Qwen4-35B-A3B（qwen4exp，2026-12-05 实测，完整档案见
 [`qwen4-35b-a3b-tuning.md`](./references/guides/qwen4-35b-a3b-tuning.md)）**：
@@ -249,13 +249,20 @@ pause
 - **engram 不是普通分片**：`-00002-of-00002.gguf` 只有 `per_layer_token_embd.weight`
   （10.73 GiB IQ4_NL）。只传 shard 1，并加
   `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`。
-  **换 engram 精度用 `--ple`**（= `--shard`，b12977 实测）：删掉 shard 2，把
-  `engram-<quant>.gguf_file` 放在模型目录**之外**，preset 里加 `ple = <路径>`。
+  **换 engram 精度用 `--ple`**（= `--shard`）：把 `engram-<quant>.gguf_file` 放在模型目录**之外**，
+  给**每一个**引用同一主模型的 preset 条目都加 `ple = <路径>`。
+  ⚠️ **不要先删 `-00002-of-00002.gguf`** —— Qwen4 的 Auto 档与 Tuned 档共用主模型，
+  只有 Tuned 档配了 `-ot`；先删分片会让没写 `ple` 的 Auto 档拿不到 engram。顺序是
+  **保留分片 → 各条目补 `ple` → 逐条验证 → 再决定清理**。
   校验：`per_layer_token_embd ... lazy read enabled` + `/health` 200。
-  精度性价比：Q8_0（21.76 GB，KLD −6%）> Q5_1（15.36 GB）；BF16 相对 Q8_0 无收益。
-- **`-b`/`-ub` 必须成对**：`n_ubatch` 超出 `n_batch` 会被**静默 clamp**。262K/n34/MTP2 上
-  ub512 → **ub1024** 让 prefill 672 → **967 t/s**、decode 68.1 → 72.6（+540 MiB 显存）；
-  2048/2048 反而 decode −11% 且显存只剩 1.1 GB。**这是本模型最大的免费 prefill 杠杆。**
+  **已验证的是通路**（现有 IQ4 分片作外部 `--ple`、Router 渲染成 `--shard`）；
+  Q5_1/Q8_0 的 `engram-*.gguf_file` **未在本机端到端跑过**，换表后要自己测短问答 + 长检索。
+  精度性价比：Q8_0（21.76 GB，mean KLD −6%）> Q5_1（15.36 GB，−4.5%）；BF16 相对 Q8_0 无收益。
+- **`-b`/`-ub` 要一起理解**：`n_ubatch` 超出 `n_batch` 会被**静默压回**（规则成立，只调 `-ub` 无效）。
+  但本条 A/B 是 `1024/512` → `1024/1024`，**没有触发 clamp**；收益来自 ubatch 变大后
+  每个 ubatch 摊销的 CPU 专家搬运更少：262K/n34/MTP2 上 prefill 672 → **967 t/s**、
+  decode 68.1 → 72.6（+540 MiB 显存）；2048/2048 反而 decode −11% 且显存只剩 1.1 GB。
+  **这是本模型最大的免费 prefill 杠杆。**
 - **再想提 prefill 只能切 `--load-mode none`/`dio`**：967 → **1525/1550 t/s**（+58%），
   但提交 33 → **49.8 GiB**。47 GiB 物理内存的机器默认仍用 `mmap`，整机专用时再切。
 - **MTP 内嵌**：`blk.40.nextn.*`，`--spec-type draft-mtp`，**没有** `-md` 草稿文件。
@@ -266,23 +273,29 @@ pause
 - **Auto 档不能带 `-ot`**：`-ot per_layer_token_embd=CPU` 与 `--fit` 互斥（FND-066），
   实测会把 23GB 权重全塞进 16GB 卡（VRAM 16,016 / 余 295 / **5.3 t/s**）；去掉后
   VRAM 14,202 / 余 2.1GB / **46.7 t/s**。`-ot` 只用于已经测过 n-cpu-moe 的 Tuned 档。
-  另外：带 `-ot`/`n-cpu-moe` 时 fit 只做投影，**投影越线就 abort、模型根本不加载** ——
-  `--fit-ctx` 是"允许缩到的最小 ctx"，不是显存保险。
+  另外：带 `-ot`/`n-cpu-moe` 时 fit 只做投影。投影越线会打印
+  `failed to fit params ... tensor_buft_overrides already set by user, abort`，
+  但**这个 abort 只表示 fit 放弃调整，不等于服务起不来**（实测同一日志里 abort 之后模型照样
+  `model loaded` 并完成推理）。它最终能不能跑取决于**你写的显式参数**放不放得下，
+  所以安全性来自 n-cpu-moe 阶梯预算，`--fit-ctx` 只是"fit 允许缩到的最小 ctx"，不是显存保险。
 - **采样**：thinking `1.0/0.95/20/min_p 0`；non-thinking `0.7/0.80/20/presence 1.5`；
   `--reasoning-format deepseek --reasoning-effort high`。
 - **视觉**：`--image-min-tokens 1024 --image-max-tokens 1024`；升级后先跑一张图
   （旧 build 有 #30307：qwen4exp + MTP + mmproj 图像 abort）。
 - 实测（16.5K prompt，b1024/ub1024）：262K / ncmoe34 / MTP2 → **decode 72.6 t/s、
   prefill 967 t/s、VRAM 13.7 GB、提交 33 GiB**。
-- **decode 别指望 100+**：专家卸载 34→26 层只从 72.6 到 84.6，20 层时显存打满反而 77.9；
-  `-t 8` 更慢。瓶颈是 CPU 侧专家的内存带宽。同 build 的 **RTX 5090 32GB** 在 44K prompt 也只有
-  decode 62.8；网上 130–160 t/s 的截图是 **Strata**（独立引擎，全部专家吃满 23 GiB 显存，需 32GB 卡，
-  在 12GB RTX 5070 上只有 7–8.5 t/s）。
+- **decode 在本机这个工作点上就是 ~72 t/s**：专家卸载 34→26 层只从 72.6 到 84.6，20 层时显存打满
+  反而 77.9；`-t 8` 更慢。瓶颈是 CPU 侧专家的内存带宽。同 build 的 **RTX 5090 32GB** 在 44K prompt
+  也只有 decode 62.8。**但不要据此断言"16GB 不可能 100+"**：`--moe-cache-mib` 在 64K 上重测仍是
+  −14%~−30%（见指南 §3.6），Unsloth 给的"16GB ≈ 127 t/s"本机未复现、条件未公开；网上 130–160 t/s 的
+  截图来自 **Strata + 另一规模的模型**（专家集约 72 GiB、需 32GB 卡），**不能当 Qwen4-35B 的对照**。
+  结论只能写到"本工作点实测值"，换工况必须重测。
 - **换量化（Q4→Q5/Q6/Q8）先算三条硬约束**：本机只有 C:/D: 是 NVMe（E:/F: 机械盘，engram 不能放）；
   内存要装得下"权重 + engram 缓存"；MTP 头随量化长大（0.59→0.71→0.92→1.72 GB）且常驻显存。
   用 `n-cpu-moe` 阶梯推：每层 **562 MiB**、吞吐 ≈ `1/(CPU层数×每层专家字节)`。
-  ⇒ **Q5_K_S 是唯一接近免费的一步**（+3% 专家字节，−15% KLD）；Q6/Q8 被内存和盘挡住；
-  **想要更快应该往下换 Q3_K_XL（~100 t/s）**，不是往上。换量化后必须重扫 `n-cpu-moe`。
+  ⚠️ **除 Q4 外的速度/质量数字都是外推估算，本机只实测过 Q4**（"误差 4%"只是同量化内部 34→40 的校验）。
+  就上游基准表而言，Q5_K_S 是性价比最好的一步（+3% 专家字节）；Q6/Q8 先被内存和盘挡住；
+  想快应往下换 Q3_K_XL。**换任何量化都必须在新档上重扫 `n-cpu-moe` 并实测**，不要把估算当承诺。
 
 #### 3C：Phi-4-mini CPU 推理（9GB 内存受限场景）
 
@@ -468,7 +481,7 @@ VRAM_MiB ≈ 6689 + 13.24×(ctx/1024)×kv_scale + (40−n)×816
 | `-c` | 262144 | 模型训练上限 |
 | `--n-cpu-moe` | **34** | 实测 14,974 MiB（余 1,337）；**33 只剩 521 ⇒ 一张图就 OOM**；`≤27` 需 11.9 GiB 专家显存，数学上不可能 |
 | `-ctk/-ctv` | q8_0 / q8_0 | 262K 长文质量优先；换 q4_0 只省 0.9 GiB |
-| `-b/-ub` | 1024 / 1024 | prefill 551 → 944 t/s；**别上 2048**（`ub×ctx` 撞第三方 5.4e8 崩溃边界） |
+| `-b/-ub` | 1024 / 1024 | **551 → 944 t/s 不是单变量对照**：551 来自「64K ctx + 512/512 + 无 MTP」，944 来自「262K + 1024/1024 + **无 MTP**」；同 262K 下加 MTP2 是 897。**别上 2048**（`ub×ctx` 撞第三方 5.4e8 崩溃边界） |
 | `--spec-type` | `draft-mtp` | 内置头；**不传 `--model-draft`** |
 | `--spec-draft-n-max` | **2** | 曲线 1→53.1 / **2→57.4** / 3→56.1 / 4→55.4。**MoE 带宽受限时 n-max 2 最优**（每多验一个草稿 token 就多一次 CPU 专家前向） |
 | **`--spec-draft-n-ubatch`** | **64** | **本卡唯一「免费显存」**：默认(=主 ubatch 1024) 15,532 → 64 时 **14,976（−556 MiB）**，decode/接受率一字不差；32 只再省 18 |
@@ -587,6 +600,10 @@ if "%AGENT_TOOLS%"=="all" ( set "TOOLS_ARG=--tools all" ) else ( set "TOOLS_ARG=
 - **怎么跑**：在**你自己的**部署目录里设两个环境变量 —— `LAUNCHER_DIR`（缺省=脚本所在目录）与 `CHAT_DIR`（模型目录；未设时回退到注册表里记的 `chat_dir`，全新机器缺失即报错退出 2）；冷启动见 `scripts/launcher_gen/README.md`
 - **运行时数据**（写在 `LAUNCHER_DIR` 下）：`launcher-models.json` 注册表（UTF-8）、`preset-overrides.json` 参数源、`backup/` 自动备份
 - **作用**：扫描 `<models-dir>`，自动同步 4 个工件——`start-CPU-Toolcall-Launcher.bat` / `start-Gemma4-Launcher.bat` / `start-Qwen-Launcher.bat` / `models-config.ini`（Router preset）
+- **新架构接入（2026-12-05 起随本技能发布）**：
+  `--arch-probe <dir>` 只读打印 arch / 层数 / 专家 / 分片 / engram / 内嵌 MTP / 命中 profile 的 required 参数；
+  `--add-model <dir> [--minimal] [--yes]` 按探针写一条 **AUTO 布局**条目（不写 `n-cpu-moe` / `n-gpu-layers` / `-ot`）。
+  两者都**不需要注册表**，所以新机器接第一个模型时就能用。分片 checkpoint 只认 `-00001-of-NNNNN` 为模型入口。
   - 模型目录被删 → 自动移除对应变量/菜单/启动块并重编号菜单；ini 僵尸段同步清除
   - 新模型目录出现 → 按家族自动生成默认参数条目（菜单标 [NEW]）：gemma→Gemma4 启动器（自动配对 gemma4_mtp draft 生成 +MTP 条目）/ qwen→Qwen / lfm→CPU / 其他→Qwen
   - 每次写入前自动备份 `backup\<名>.bak-YYYYMMDD-HHMMSS`
@@ -646,9 +663,12 @@ if "%AGENT_TOOLS%"=="all" ( set "TOOLS_ARG=--tools all" ) else ( set "TOOLS_ARG=
 
 配套两条经验：
 
-- **Router 级参数（`--sleep-idle-seconds` / `--load-mode` / `-t` / `-np` / `--models-max`）改 ini 一律无效** ——
+- **Router 级参数（`--sleep-idle-seconds` / `-t` / `-np` / `--models-max`）改 ini 一律无效** ——
   Router 会把 CLI 参数 merge 到每个 preset 之上（`preset.merge(base_preset)`）。它们只能改启动 bat，
   改完**必须重启 Router**，并用 `router_args_probe.ps1` 核实真实生效值。
+- ⚠️ **`load-mode` 不在这张名单里**（2026-12-05 更正）：它是**模型级键**，正确位置是 ini 的 `[*]` 默认值，
+  再由个别模型段覆盖（Qwen4 覆盖成 `mmap`）。**绝对不要写进 Router 的 CLI** —— CLI 会压过所有段，
+  那样 per-model 的 `mmap` 就废了（10.73 GiB engram 会进私有提交）。
 - **改 bat 要按字节来**：[`scripts/router_knobs.py`](./scripts/router_knobs.py) 的做法是标准答案 ——
   ASCII 严格解码、保留原 EOL（CRLF 不被改成 LF）、只改一行且保留行尾 ` ^`、写后断言该 flag 恰好出现 1 次、
   值未变就不写盘、同一秒多次备份自动加后缀、并同步 bat 注释里的 `[router-knobs] k=v` 标记。
@@ -970,7 +990,8 @@ python scripts\commit_probe.py --sample 120 --interval 0.5         # 跑长会�
 | 请求返回 **HTTP 413 且 body 为空** | llama-server 请求体硬上限 **100 MiB**（编译期常量，无参数可调；router 与子实例同） | 拆分请求：按页/按图分批，单条 body ≤ 90 MiB（留余量）。脚本已内置切分 |
 | `400 exceed_context_size_error` | 多图请求的 prompt tokens 超 `-c`；**每页 ≈1.3K tokens**（832×1200 扫描页） | 按 `ctx ÷ (每页 tokens + 每页输出)` 限批；16K ≈ 12 页；或抬高该模型 `ctx-size` 后**重启 router** |
 | 改了 Router 的 ini，模型参数没变 | preset 只在 router **启动时**读取 | 重新生成配置 + 重启 router；同时同步模型 ID 里的 `16K/64K` 标记 |
-| **Router 级参数**（`sleep-idle-seconds` / `load-mode` / `-t` / `-np` / `models-max`）写进 ini 完全无效 | 它们是 **Router 自己的 CLI**，Router 会把自己的参数 merge 到每个 preset 之上（`preset.merge(base_preset)`）⇒ CLI > 段 > `[*]` | 只能改启动 `.bat`；用 [`scripts/router_knobs.py`](./scripts/router_knobs.py) 改（保 EOL/续行符/单次出现），改完**重启 Router**，再用 `router_args_probe.ps1` 核实 |
+| **Router 级参数**（`sleep-idle-seconds` / `-t` / `-np` / `models-max`）写进 ini 完全无效 | 它们是 **Router 自己的 CLI**，Router 会把自己的参数 merge 到每个 preset 之上（`preset.merge(base_preset)`）⇒ CLI > 段 > `[*]` | 只能改启动 `.bat`；用 [`scripts/router_knobs.py`](./scripts/router_knobs.py) 改（保 EOL/续行符/单次出现），改完**重启 Router**，再用 `router_args_probe.ps1` 核实 |
+| `load-mode` 写进 Router CLI 后某个模型的 `mmap` 失效 | **`load-mode` 不是 Router 级参数**，而是模型级键：CLI 会压过所有段 | 默认值放 ini `[*]`，个别模型在自己段里覆盖（Qwen4 → `mmap`）；Router CLI 上不要写 |
 | 手改 `.bat` 后启动行为变了 / 参数"消失了" | 编辑器把 CRLF 改成 LF、吃掉行尾 ` ^` 续行符、或把中文注释写成 UTF-8（cmd 按 GBK 解析） | 用 `router_knobs.py` 或生成器改；`.bat` 必须 ASCII + 原 EOL；改完 `git diff --stat` 看行数是否符合预期 |
 | 点完「更新清单/同步启动器」，指南/诊断里还是旧模型 | 同步只写文件，**内存态没重载** | 同步后必须 reload 注册表；把「调优中心依赖的数据段」（sweep/source）一并补齐再汇报 |
 | 界面里参数项变多后，数字键跳错页 | 数字既做项号又做快捷操作 | 数字只做项号，字母做快捷操作 |
@@ -1045,7 +1066,8 @@ python scripts\commit_probe.py --sample 120 --interval 0.5         # 跑长会�
 - [ ] **显存富余**（MoE 大 ctx 必备）：启动日志 `will leave X >= Y MiB`，且 `X − Y ≥ 800 MiB`
 - [ ] **视觉图片上限**（有 mmproj 时必查）：子实例 argv 里有 `--image-max-tokens`；发一张 **2048×2048** 能正常返回（不设上限时这一档会 `CUDA OOM` 打死服务）
 - [ ] **投机解码的草稿批**：`--spec-type draft-mtp` 时同时有 `--spec-draft-n-ubatch`（默认跟主 ubatch，实测省 556 MiB）
-- [ ] **Router 级参数只出现在 bat 里**：`.bat` 有 `--sleep-idle-seconds` / `--load-mode`，而 ini **没有**同名键（有的话是死参数，会误导）
+- [ ] **Router 级参数只出现在 bat 里**：`.bat` 有 `--sleep-idle-seconds` / `--models-max` 等，而 ini **没有**同名键；
+      反过来 **`load-mode` 必须在 `[*]`、且绝不出现在 Router CLI**（两处都写 = 至少一处是死参数）
 - [ ] **改 bat 后重启并核实**：`router_args_probe.ps1` 显示的子实例包含新值（不是"文件里有"就算）
 - [ ] **前缀缓存**：同一上下文第二轮 `cached_tokens ≈ prompt_tokens`，`prompt eval time` 显著下降
 - [ ] **主机提交余量**（MoE 大 ctx + 长会话必备）：`commit_probe.py` 报余量 **≥ 2.5 GiB**，

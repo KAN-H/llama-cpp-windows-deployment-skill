@@ -109,7 +109,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| [`model-profiles.json`](./assets/model-profiles.json) | **参考参数集** —— **18 个 profile**，其中 **3 个含结构化 `moe` 块**（`gemma4-26b-a4b-qat` / `gemma4-26b-a4b` / `qwen36-35b-a3b`）。字段含 `expert_bytes_per_layer_mib` / `per_layer_spread_pct` / `vram_budget_16gb` |
+| [`model-profiles.json`](./assets/model-profiles.json) | **参考参数集** —— **19 个 profile**，其中 **4 个含结构化 `moe` 块**（`gemma4-26b-a4b-qat` / `gemma4-26b-a4b` / `qwen36-35b-a3b` / `qwen4-moe`）。字段含 `expert_bytes_per_layer_mib` / `per_layer_spread_pct` / `vram_budget_16gb`；带 `arch` 的条目会被生成器当**硬门**校验 |
 | [`preset-templates.json`](./assets/preset-templates.json) | 7 种部署场景的 preset 模板 |
 
 > **这不是任何东西的「快照」，也没有「权威版本」在别处。**
@@ -145,6 +145,9 @@
 | [`scripts/vision_probe.py`](../scripts/vision_probe.py) | **视觉尺寸探针**（纯 stdlib）：噪点 PNG 逐档升分辨率 → 图片 token / 墙钟 / 显存 / 服务是否被打死；`--extra-args "--image-max-tokens 1024"` 对比设上限前后；Qwen3.6 类视觉塔 `图片 token=(边长/32)²` 就是它量的 |
 | [`scripts/router_knobs.py`](../scripts/router_knobs.py) | **Router 级参数编辑器**（纯 stdlib）：`--list` / `--plan` / `--set` 单个启动 bat 上的 `--sleep-idle-seconds` / `--load-mode` / `-t` / `-np` / `--models-max` 等；ASCII 严格、保留原 EOL 与 ` ^`、写后断言单次出现、值未变不写盘、备份加后缀、同步 `[router-knobs]` 注释标记 |
 | [`scripts/commit_probe.py`](../scripts/commit_probe.py) | **主机提交（commit）探针**（纯 stdlib、只读）：打印提交账本（物理 / 页面文件 / 上限 / 已用 / 余量）+ 各 `llama-server` 私有提交（psapi `PrivateUsage`）；`--budget --cache-ram N --ctx-checkpoints N` 直接判配置能不能活；`--sample SECONDS` 抓长会话期间的提交峰值；`--json` 给面板。**长会话 OOM 的第一件工具** |
+| [`scripts/qwen4-tuning/moecache_ab.py`](../scripts/qwen4-tuning/moecache_ab.py) | **`--moe-cache-mib` A/B 探针**（纯 stdlib）：同一 prompt、只改缓存大小，逐轮记录 decode / prefill / 显存峰值；`--configs c0:0,c3000:3000` 可自定义站点，**逆序再跑一遍**以剥离顺序效应。Qwen4 16GB 实测 −14%~−30% decode 就是它出的 |
+| [`scripts/qwen4-tuning/moecache-ab-2026-12-05.json`](../scripts/qwen4-tuning/moecache-ab-2026-12-05.json) | 上面那次的原始数据（两轮逆序、6 个点，路径已占位符化） |
+| [`scripts/tests/test_scan_shards.py`](../scripts/tests/test_scan_shards.py) | **分片识别 + profile 解析闸门**：`-00002-of-00002.gguf` 必须只算 shard、不能变成第二个模型；`arch` 硬门必须挡掉同族不同架构的 profile；bundle 里的 profile 在没有本地副本时也必须可读 |
 | [`scripts/auth_diag_proxy.py`](../scripts/auth_diag_proxy.py) | **401 来源定位**（纯 stdlib）：`--scan` 回放日志里的 unauthorized 时间线；`--port` 起反向代理，401 打印来源 IP / 归属（本机 / 局域网 / 外网）/ UA / key 指纹对比，退出时按来源汇总。路径全可覆盖：`--root` / `--key-file` / `--log-file` |
 | [`scripts/rotate_api_key.py`](../scripts/rotate_api_key.py) | **API key 轮换 / 体检**：`--show` 看来源、`--check` 只扫描（有 live 字面量返回 1，并报「继承 ACL 未收紧」「env 与文件不一致」）、`--harden` 只修权限、`--scope all` 连 history 副本一起清；写盘后用 `icacls` 去继承到「本人 + SYSTEM」（Windows 上 `chmod 0600` 是空操作）；`--launcher-dir` / `--root` / `--key-file` / `--no-regen` 全部可覆盖 |
 | [`scripts/launcher_gen/update_launchers.py`](../scripts/launcher_gen/update_launchers.py) | **启动器生成器**：扫描 → 渲染 3 个菜单 `.bat` + `models-config.ini`；读 `LAUNCHER_DIR` / `CHAT_DIR` |

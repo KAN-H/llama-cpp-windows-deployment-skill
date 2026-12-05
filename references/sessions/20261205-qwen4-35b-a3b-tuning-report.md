@@ -5,7 +5,7 @@
 
 ## 1. 起点
 
-用户前一天把 `Qwen4-35B-A3B-UD-Q4_K_XL`（含 mmproj）放到 `D:\dev\models\chat`，并升级到
+用户前一天把 `Qwen4-35B-A3B-UD-Q4_K_XL`（含 mmproj）放到 `<models-dir>\chat`，并升级到
 llama.cpp v1.1.1（build 12977）。现象：
 
 - 用 **legacy `Start-router(router mode) - GPU.bat`**（`--models-dir`）能跑，64K 下约 54.6 t/s；

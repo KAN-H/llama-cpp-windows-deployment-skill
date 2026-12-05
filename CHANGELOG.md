@@ -2,6 +2,64 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.17.2] - 2026-12-05
+
+> 主题：**复核纠错 + 便携生成器补齐新架构接入**。v3.17.0/3.17.1 有四处结论经原始日志与
+> 数据复核对不上，本版逐条更正并在旧条目处留了 `⚠️ 后被更正` 标记（不删旧文，
+> 便于追溯当时为什么那么写）。
+
+### Fixed — 安全 / 会打断部署的
+- **`engram 换精度`不再教"先删 shard 2"**：Qwen4 的 Auto 档（Q10）与 Tuned 档（Q12）共用
+  同一个主模型，而 Auto 档没有 `ple` —— 先删分片会让它拿不到 engram。改为
+  **保留分片 → 所有引用条目都补 `ple` → 逐条验证 → 再决定清理**。
+  同时把"已验证"收窄为**通路**（现有 IQ4 分片作外部 `--ple`、Router 渲染成 `--shard`），
+  明确 Q5_1/Q8_0 的 `engram-*.gguf_file` **未在本机端到端跑过**。
+- **fit `abort` ≠ 模型不加载**：`logs/qwen4-t3-moecache2000.log` 里 abort 之后模型照样
+  `model loaded`，并完成 16,560-token prefill + 192 token 生成。新表述：abort 只表示 fit
+  放弃调整；能不能跑取决于显式参数，安全性来自 n-cpu-moe 阶梯而不是 fit。
+
+### Changed — 移植到发布载荷的生成器能力
+- `scripts/launcher_gen/update_launchers.py`：
+  - **分片识别**：`SPLIT_SHARD_RE` / `is_later_shard()`；`scan_chat()` 只把 `-00001-of-NNNNN`
+    当模型入口，后续片进 `shards`。修复前同一 checkpoint 会生成**两个同名段**。
+  - **`--arch-probe` / `--add-model` / `--minimal`**：读 GGUF 头 + 张量表，打印
+    arch / 层数 / 专家数 / 分片 / engram / 内嵌 MTP / 命中 profile 的 required 参数；
+    写条目时强制 AUTO 布局（不写 `n-cpu-moe` / `n-gpu-layers` / `-ot`）。
+    **不需要注册表**，新机器接第一个模型就能跑。
+  - **profile 回退**：`LAUNCHER_DIR` 没有 `model-profiles.json` 时回退到技能自带
+    `references/assets/model-profiles.json`（修复前实测加载 **0/19** 条）。
+  - **arch 硬门**：`profile_match(dirname, profiles, arch=...)` 丢弃 arch 不一致的 profile；
+    不传 `arch` 时行为不变。
+  - `read_gguf_tensors()` 增产 `roles`（engram / nextn / gated-residual 字节），供探针使用。
+  - 新增 `DRAFT_SIDECAR_PREFIXES`：`mtp-*` / `dspark-*` / `dflash*` / `eagle3-*` 等草稿文件
+    不再被当成模型。
+- **新增 `scripts/tests/test_scan_shards.py`**（10 个闸门）：分片/单文件/三分片/mmproj-only/
+  下划线目录/草稿文件/arch 硬门/bundle profile 可达。
+
+### Added — 可移植探针与原始数据
+- **新增 `scripts/qwen4-tuning/moecache_ab.py`**：`--moe-cache-mib` A/B，带显存峰值采样与
+  **逆序第二轮**；子进程自动剥掉 `LLAMA_API_KEY`（否则探针死在 HTTP 401）。
+- **新增 `scripts/qwen4-tuning/moecache-ab-2026-12-05.json`**：路径占位符化的原始数据。
+
+### Corrected — 数值归因
+- **`-b/-ub`（672 → 967）不是 clamp 修复**：该 A/B 是 `1024/512` → `1024/1024`，未越界。
+  真实机制是 ubatch 变大后每个 ubatch 摊销的专家搬运更少；clamp 规则本身仍成立。
+- **Qwen3.6 的 944 t/s 属「262K + 1024/1024 + 无 MTP」档**（同 262K 开 MTP2 是 897.38），
+  与之对比的 551 来自「64K + 512/512 + 无 MTP」—— 三个数工况不同，不是单变量 A/B。
+- **跨量化阶梯标注为估算**：本机只实测过 Q4；删掉"实测的 39 t/s"，`−15% KLD` 标为上游表数值
+  （engram 表里 IQ4_NL→Q5_1 只有约 −4.5%，两表不可混用）。
+- **decode 结论收窄**：只保留"本工作点实测 72.6"；撤掉"16GB 不可能 100+"的绝对说法，
+  并注明 Strata 的 130–160 t/s 来自**另一规模的模型**，不能当 Qwen4 对照。
+- **`load-mode` 不是 Router 级参数**：它属于 ini `[*]` + 模型段覆盖，绝不该写进 Router CLI。
+  同步修正 §6C 名单与 §九 检查清单。
+
+### Verification
+- `python scripts/tests/test_scan_shards.py` → 10/10 OK
+- `python scripts/tests/test_portable_scripts.py` → 7/7 OK
+- `python scripts/tests/test_mtp_graft.py` → 全部闸门按设计拒绝
+- `update_launchers.py --arch-probe <Qwen4 目录>` → `qwen4exp` / 41 层 / 256 专家 /
+  1 main + 1 shard / engram 10.73 GiB / MTP blocks [40] / profile `qwen4-moe` (exact)
+
 ## [v3.17.1] - 2026-12-05
 
 ### Added — Qwen4 量化阶梯（换 Q5/Q6/Q8 或往下 Q3）
@@ -13,6 +71,11 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
 - 从 Q4 往上任务准确率是平的（94.0→95.3→94.8），只有 mean KLD 在降 —— 升级买到的是分布保真度，
   不是成功率。换量化后必须重扫 `n-cpu-moe`。
 - 记录 E:/F: 是机械盘、engram 必须留在 NVMe；MTP 头随量化长大且不被 `n-cpu-moe` 覆盖。
+
+> ⚠️ **后被 2026-12-05 复核更正（v3.17.2）**：本节 5 行里的速度/质量数字**都是外推估算**
+> （本机只实测过 UD-Q4_K_XL）；「Q8 实测 39 t/s」说法错误 —— Q8 从未下载或运行；
+> `−15% KLD` 出自上游权重表且本轮未逐项核对。结论方向（Q5_K_S 性价比最好、Q6/Q8 先被内存与盘挡住）
+> 仍成立，但**不能当承诺**，换档必须重扫 `n-cpu-moe` 并实测。
 
 ## [v3.17.0] - 2026-12-05
 
@@ -57,11 +120,16 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
   去掉后 46.7 t/s / 余 2.1GB。Q10 用主段 `drop` 清掉旧 ini 残留。
 
 ### Known gap
-- `scripts/launcher_gen/` 的**便携副本**尚未同步 2026-12-05 的
-  `--arch-probe` / `--add-model` / `--drop` 改动（部署侧
-  `<部署仓库>\launcher` 为准）。本轮已把 `qwen4-moe` 写进
-  `references/assets/model-profiles.json`，便携生成器会忽略新增的 `arch`/`tuned_params`
-  （无害），但不会自动写 mmap/lazy/spec；按 guide 手工补。
+> ⚠️ **后被 2026-12-05 复核更正（v3.17.2）**：本节有四处与原始日志/数据对不上 ——
+> ①「删 shard 2 再加 `ple`」会打断共用同一主模型的 Auto 档（它没有 `ple`），正确顺序是
+> **保留分片、先给所有条目补 `ple`**；②fit 的 `abort` **不代表模型不加载**（实测 abort 后
+> 仍 `model loaded` 并完成推理）；③`-b/-ub` 那组的「clamp」归因不成立（`1024/512` 未越界）；
+> ④decode 天花板一段引用的 Strata 数字来自**另一规模的模型**，不能当 Qwen4 对照。
+
+- `scripts/launcher_gen/` 的便携副本**已补上**分片识别、`--arch-probe` / `--add-model` /
+  `--minimal`、profile 回退与 arch 硬门（见 v3.17.2）。
+  **仍未移植**：`--prune-stale` / `--accept-new-keys` / `--tune-sweep` 在部署侧的后续改动。
+  部署侧 `<部署仓库>\launcher` 仍是权威实现，便携版遇到行为差异以它为准。
 
 ## [v3.16.0] - 2026-12-05
 

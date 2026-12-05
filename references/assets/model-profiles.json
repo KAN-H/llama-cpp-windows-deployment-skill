@@ -545,7 +545,9 @@
         "embedded MTP (no draft file): --spec-type draft-mtp; depth >=2 with parallel >=2 crashes upstream #33673",
         "QSA KV is small (10/40 layers): 262K q8_0 measured ~1.4 GiB",
         "thinking sampling 1.0/0.95/20/min_p 0; non-thinking 0.7/0.80/20/presence 1.5",
-        "fit-on + n-cpu-moe are mutually exclusive (FND-066); Auto entry must omit BOTH n-cpu-moe and n-gpu-layers"
+        "fit-on + n-cpu-moe are mutually exclusive (FND-066); Auto entry must omit BOTH n-cpu-moe and n-gpu-layers",
+        "engram swap (2026-12-05 corrected): do NOT delete -00002-of-00002 first - every entry sharing this main model needs its own ple=<path>, and the Auto entry has none. Keep the shard, add ple to ALL entries, verify each, then decide cleanup. Only the IQ4 shard was proven as an external --ple file; engram-Q5_1 / engram-Q8_0 gguf_file are NOT tested on this box",
+        "moe-cache-mib is a net loss here: at 64K (about 7 GiB free) it still cost 14-30% decode at 3000/4000 MiB, and 3000 was worse than 4000 (non-monotonic). Keep it at 0"
       ],
       "sources": [
         {
