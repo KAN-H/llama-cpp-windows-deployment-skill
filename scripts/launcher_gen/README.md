@@ -4,14 +4,17 @@
 渲染成 3 个菜单启动器 `.bat` 和 `models-config.ini`。
 
 ```
-update_launchers.py    生成器（3,892 行）：扫描 → 渲染 → 校验
+update_launchers.py    生成器（纯标准库）：扫描 → 渲染 → 校验
 llama_hub.py           交互式门面：菜单 / --guide / --diagnose / --write-docs
 update-launchers.bat   非交互包装（转发 %* 给 update_launchers.py）
 llama-hub.bat          门面包装
-_sanitize_hub.py       一次性：清除 llama_hub.py 里 3 处硬编码 key（已完成，保留作凭证）
 ```
 
 纯标准库。**刻意不含任何本机路径** —— 见下面的两个环境变量。
+
+> `_sanitize_hub.py`（一次性清除硬编码 key 的维护脚本）**不在发布载荷里**：它被
+> `.gitignore` 排除，只留在维护者本地。旧版 README 把它列在文件清单里，会让读者以为
+> 装完就有这个文件。
 
 ---
 
@@ -48,9 +51,20 @@ python update_launchers.py --check
 |---|---|---|
 | `launcher-models.json` | **注册表**：3 个启动器的模板 + 每个模型的菜单条目 | `--extract` 重建；其余命令报错退出 |
 | `preset-overrides.json` | **唯一参数事实源**：每个模型的调参与实测记录 | 取内置骨架 |
-| `model-profiles.json` | 参数知识库（含 `moe` 块） | 返回 `[]`，走通用默认 |
+| `model-profiles.json` | 参数知识库（含 `moe` 块） | **回退到技能自带的 `references/assets/model-profiles.json`**；两处都没有才返回 `[]` |
 | `draft-blacklist.json` / `draft-health.json` | MTP 草稿实测结论与黑名单 | 视为空 |
 | `.llama-server-keys.json` | ⚠️ **名字有误导** —— 它是 **332 个 CLI 参数名的白名单**，不是密钥库 | 跳过参数名校验 |
+
+### 2.1 分片模型与 arch 硬门（2026-12-05 修正）
+
+- `scan_chat()` 只把 `-00001-of-NNNNN.gguf` 当模型入口，其余 `-00002-of-...` 进 `shards`。
+  旧版把每一片都当模型，于是 Qwen4 这类「shard 2 = engram」的 checkpoint 会生成**两个同名段**，
+  第二个指向一个单独加载不起来的文件。
+- profile 带 `arch` 参数时是**硬门**：arch 不一致的 profile 直接丢弃，避免 qwen4exp 继承
+  qwen35moe 的 `n-cpu-moe`。不传 `arch` 调用时行为不变（向后兼容）。
+- `model-profiles.json` 解析顺序：`LAUNCHER_DIR/model-profiles.json` → 技能自带
+  `references/assets/model-profiles.json` → 空。技能里不需要再手工复制一份。
+- 回归闸门：[`../tests/test_scan_shards.py`](../tests/test_scan_shards.py)（含上面三条）。
 
 ---
 
@@ -168,6 +182,9 @@ python update_launchers.py --yes
 | `--fix-bodies` | 修 `^` 续行里的空行（cmd 会静默丢参数） |
 | `--fix-moe` | 修与 `preset-overrides.json` 不一致的 MoE 菜单项 |
 | `--no-scan` | 不扫描磁盘，逐字渲染注册表（**回归模式**，总是写预览） |
+| `--arch-probe <dir>` | **只读**探针：读一个模型目录的 GGUF 头 + 张量表，打印 arch / 层数 / 专家数 / 分片 / engram / 内嵌 MTP / 命中的 profile 及其 required 参数。**不需要注册表**，新机器接第一个模型时就能用 |
+| `--add-model <dir>` | 按探针结果往 `preset-overrides.json` 写一条 **AUTO 布局**条目（不写 `n-cpu-moe` / `n-gpu-layers` / `-ot`）；不加 `--yes` 只预览，已存在的键不覆盖 |
+| `--minimal` | 配合 `--add-model`：保持最小条目（未实测的 arch 本来就写 AUTO，此项显式声明意图） |
 
 ---
 

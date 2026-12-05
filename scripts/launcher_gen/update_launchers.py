@@ -62,6 +62,10 @@ BASE = Path(os.environ.get("LAUNCHER_DIR") or Path(__file__).resolve().parent).r
 _ENV_CHAT = os.environ.get("CHAT_DIR")
 
 MTP_DIR_NAME = "gemma4_mtp"
+# Sidecar draft checkpoints live next to the model they draft for. They are
+# never a model in their own right, so the scan must not offer them as one.
+DRAFT_SIDECAR_PREFIXES = ("mtp-", "dspark-", "dflash-", "dflash2-",
+                          "eagle3-", "lilicorr-")
 REGISTRY = BASE / "launcher-models.json"
 BACKUP = BASE / "backup"
 PREVIEW_DIR = BACKUP / "preview"
@@ -145,7 +149,22 @@ def backup_file(path):
 
 
 # ==================================================== curated profiles
+# User data first, bundled reference second. The skill ships the profile set
+# under references/assets/, but a fresh install has nothing next to this script,
+# and an empty profile list silently disables every profile-driven default
+# (measured 2026-12-05: 0 profiles loaded, so qwen4-moe was never reachable).
 PROFILES_PATH = BASE / "model-profiles.json"
+BUNDLED_PROFILES = (Path(__file__).resolve().parent.parent.parent
+                    / "references" / "assets" / "model-profiles.json")
+
+
+def profiles_path():
+    """The profile file actually in use (user copy wins over the bundle)."""
+    if PROFILES_PATH.exists():
+        return PROFILES_PATH
+    if BUNDLED_PROFILES.exists():
+        return BUNDLED_PROFILES
+    return PROFILES_PATH
 
 # Hand-editable, machine-checked parameter source (Phase 2 / REQ-012).
 # BASE-relative on purpose: Phase 5 moves this script into launcher\ and the
@@ -382,9 +401,10 @@ GGML_TYPE_BYTES = {
 
 
 def load_profiles():
-    if not PROFILES_PATH.exists():
+    path = profiles_path()
+    if not path.exists():
         return []
-    with PROFILES_PATH.open("r", encoding="utf-8") as f:
+    with path.open("r", encoding="utf-8") as f:
         return json.load(f).get("profiles", [])
 
 
@@ -411,8 +431,13 @@ def _family(s):
     return m.group(1) if m else ""
 
 
-def profile_match(dirname, profiles):
+def profile_match(dirname, profiles, arch=None):
     """Best profile for a model directory, plus HOW it was matched.
+
+    When `arch` is given it is a HARD gate: a profile that declares a different
+    architecture is dropped before matching. Transferable-looking numbers from a
+    sibling family are exactly how qwen4exp inherited qwen35moe's n-cpu-moe.
+    Profiles without an `arch` key stay eligible (most of them predate it).
 
     Returns `(profile_or_None, how)` where `how` is one of:
 
@@ -436,6 +461,11 @@ def profile_match(dirname, profiles):
     `tuning.source` (`inherited-from:<id>`), and "the tool computed this" and
     "this was inherited from a lookalike" are very different levels of trust.
     """
+    if arch:
+        profiles = [p for p in profiles
+                    if not p.get("arch") or p.get("arch") == arch]
+        if not profiles:
+            return None, None
     low = dirname.split("/")[-1].lower()
     for p in profiles:
         if all(s.lower() in low for s in p.get("match", [])):
@@ -645,6 +675,12 @@ def read_gguf_tensors(path):
         per_layer = {}
         shapes = {}
         layer_ids = set()
+        # Tensor-name roles the arch probe needs. read_gguf_tensors already
+        # walks every name, so collecting them here costs nothing extra - and
+        # a rescan would cost a full pass over a 20-40 GiB file.
+        roles = {"engram_bytes": 0, "engram_tensors": 0,
+                 "nextn_bytes": 0, "nextn_blocks": set(),
+                 "gated_residual_bytes": 0}
         for _ in range(n_tensors):
             nlen = rd("Q", 8)
             name = f.read(nlen).decode("utf-8", "replace")
@@ -662,6 +698,15 @@ def read_gguf_tensors(path):
             bm = BLOCK_RE.match(name)
             if bm:
                 layer_ids.add(int(bm.group(1)))
+            if "per_layer_token_embd" in name:
+                roles["engram_bytes"] += nbytes
+                roles["engram_tensors"] += 1
+            if ".nextn." in name:
+                roles["nextn_bytes"] += nbytes
+                if bm:
+                    roles["nextn_blocks"].add(int(bm.group(1)))
+            if ".hc_" in name:
+                roles["gated_residual_bytes"] += nbytes
             if EXPERT_TENSOR_RE.search(name):
                 expert += nbytes
                 if bm:
@@ -701,6 +746,13 @@ def read_gguf_tensors(path):
             "delta_pct": delta,
             "expert_shapes": shapes,
             "layer_ids": sorted(layer_ids),
+            "roles": {
+                "engram_gib": roles["engram_bytes"] / gb,
+                "engram_tensors": roles["engram_tensors"],
+                "nextn_gib": roles["nextn_bytes"] / gb,
+                "nextn_blocks": sorted(roles["nextn_blocks"]),
+                "gated_residual_gib": roles["gated_residual_bytes"] / gb,
+            },
         }
     except (EOFError, struct.error, OSError):
         return {}
@@ -1202,8 +1254,37 @@ def render_launcher(cfg, entries, extra_groups, dirs=None):
 
 
 # ==================================================================== scan
+SPLIT_SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
+
+
+def split_shard_no(filename):
+    """(index, count) for a split-GGUF shard, else None.
+
+    Not every `-00002-of-00002.gguf` is a plain continuation: Qwen4 ships its
+    engram table (a single `per_layer_token_embd` tensor) as shard 2. Either
+    way only shard 1 may become a router section - treating shard 2 as a second
+    model produced two identically named sections, and the second one pointed
+    at a file that cannot be loaded on its own.
+    """
+    m = SPLIT_SHARD_RE.search(filename or "")
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2))
+
+
+def is_later_shard(filename):
+    no = split_shard_no(filename)
+    return bool(no and no[0] > 1)
+
+
 def scan_chat(chat):
-    """Return ({rel_dir: {"mains": [...], "mmproj": [...]}}, mtp_root_files)."""
+    """Return ({rel_dir: {"mains": [...], "shards": [...], "mmproj": [...]}},
+    mtp_root_files).
+
+    `shards` are the split-GGUF continuations (`...-00002-of-NNNNN.gguf`). They
+    are carried for the arch probe and for the engram story, but they are NOT
+    model entry points: consumers keep reading only `mains`.
+    """
     dirs = {}
     mtp_files = []
     for root, dnames, fnames in os.walk(chat):
@@ -1220,7 +1301,10 @@ def scan_chat(chat):
             dnames[:] = []
             continue
         ggufs = sorted(f for f in fnames if f.lower().endswith(".gguf"))
-        mains = [f for f in ggufs if "mmproj" not in f.lower()]
+        cand = [f for f in ggufs if "mmproj" not in f.lower()
+                and not f.lower().startswith(DRAFT_SIDECAR_PREFIXES)]
+        mains = [f for f in cand if not is_later_shard(f)]
+        shards = [f for f in cand if is_later_shard(f)]
         mmproj = [f for f in ggufs if "mmproj" in f.lower()]
         if len(mmproj) > 1:
             mmproj = sorted(
@@ -1228,7 +1312,7 @@ def scan_chat(chat):
                 key=lambda f: Path(root).joinpath(f).stat().st_mtime,
                 reverse=True)
         if mains:
-            dirs[rel] = {"mains": mains, "mmproj": mmproj}
+            dirs[rel] = {"mains": mains, "shards": shards, "mmproj": mmproj}
         dnames[:] = [d for d in dnames if not d.startswith("_")]
     return dirs, mtp_files
 
@@ -3363,6 +3447,180 @@ def audit_moe_section(overrides):
 
 
 # ==================================================================== main
+# ==================================================== new-arch intake
+def resolve_model_dir(name, chat, dirs):
+    """Find one scanned model dir by exact key, basename, or unique substring."""
+    if not name:
+        return None, None
+    key = str(name).replace("/", "\\")
+    if key in dirs:
+        return key, dirs[key]
+    low = key.lower()
+    hits = [r for r in dirs if os.path.basename(r).lower() == low]
+    if not hits:
+        hits = [r for r in dirs if low in r.lower()]
+    if len(hits) == 1:
+        return hits[0], dirs[hits[0]]
+    return None, None
+
+
+def probe_model_dir(rel, info, chat, profiles):
+    """Read one model dir's GGUF head + tensor tables. Read-only."""
+    root = Path(chat) / rel
+    mains = info.get("mains") or []
+    shards = info.get("shards") or []
+    main = root / mains[0] if mains else None
+    meta = read_gguf_meta(main) if main else {}
+    tensors = read_gguf_tensors(main) if main else {}
+    arch = meta.get("arch") or ""
+    profile, how = profile_match(rel, profiles, arch=arch or None)
+    engram_gib = 0.0
+    nextn_blocks = set()
+    shard_gib = 0.0
+    roles = (tensors or {}).get("roles") or {}
+    engram_gib += roles.get("engram_gib") or 0.0
+    nextn_blocks |= set(roles.get("nextn_blocks") or [])
+    for sh in shards:
+        t = read_gguf_tensors(root / sh)
+        if not t:
+            continue
+        shard_gib += t.get("total_gb") or 0.0
+        r = t.get("roles") or {}
+        engram_gib += r.get("engram_gib") or 0.0
+        nextn_blocks |= set(r.get("nextn_blocks") or [])
+    prof = profile or {}
+    required = dict(prof.get("required_params") or {})
+    if info.get("mmproj"):
+        required.setdefault("image-min-tokens", 1024)
+        required.setdefault("image-max-tokens", 1024)
+    if not prof:
+        # No profile: the safe floor for an unknown architecture. Loading mode
+        # is a property of the checkpoint, not of the family, so state it.
+        required.setdefault("load-mode", "mmap")
+        required.setdefault("lazy-mode", "on")
+        required.setdefault("parallel", 1)
+    return {
+        "rel": rel,
+        "mains": mains,
+        "shards": shards,
+        "meta": meta,
+        "tensors": tensors,
+        "arch": arch,
+        "profile": profile,
+        "profile_how": how,
+        "engram_gib": engram_gib,
+        "shard_gib": shard_gib,
+        "nextn_blocks": sorted(nextn_blocks),
+        "vision": bool(info.get("mmproj")),
+        "required": required,
+        "tuned": dict(prof.get("tuned_params") or {}),
+        "sampling": dict(prof.get("sampling") or {}),
+    }
+
+
+def print_probe(rep):
+    meta, tensors = rep["meta"], rep["tensors"]
+    log("== arch probe: {} ==".format(rep["rel"]))
+    log("  arch        : {}".format(rep["arch"] or "UNKNOWN (not in GGUF head)"))
+    log("  layers      : {}".format(meta.get("layers") or "?"))
+    log("  experts     : {}".format(meta.get("experts") or "-"))
+    log("  ctx_train   : {}".format(meta.get("ctx_train") or "?"))
+    log("  files       : {} main, {} later shard(s)".format(
+        len(rep["mains"]), len(rep["shards"])))
+    for sh in rep["shards"]:
+        log("    shard     : {}".format(sh))
+    if tensors:
+        total = tensors.get("total_gb") or 0.0
+        log("  bytes       : {:.2f} GiB table, expert {:.1f}%, {:.0f} MiB/layer"
+            " (size_ok={})".format(
+                total,
+                100.0 * (tensors.get("expert_gb") or 0.0) / (total or 1.0),
+                (tensors.get("e_layer_gb") or 0.0) * 1024,
+                tensors.get("size_ok")))
+    else:
+        log("  bytes       : tensor table unreadable (unknown quant type?)")
+    if rep["engram_gib"]:
+        log("  engram      : {:.2f} GiB per_layer_token_embd -> must stream "
+            "from disk".format(rep["engram_gib"]))
+        log("  => load-mode mmap + lazy-mode on + "
+            "override-tensor per_layer_token_embd=CPU")
+    if rep["nextn_blocks"]:
+        log("  embedded MTP: blocks {}".format(rep["nextn_blocks"]))
+        log("  => spec-type draft-mtp (there is no draft file to pass)")
+    log("  profile     : {} ({})".format(
+        (rep["profile"] or {}).get("id") or "none", rep["profile_how"]))
+    if not rep["profile"]:
+        log("  [!] no profile matched (or arch mismatch) - start in AUTO "
+            "layout and measure, do not inherit a sibling's numbers")
+    if rep["required"]:
+        log("  required    : " + json.dumps(rep["required"], ensure_ascii=False))
+    if rep["tuned"]:
+        log("  tuned       : " + json.dumps(rep["tuned"], ensure_ascii=False)
+            + "   (Tuned entries only, after a measured n-cpu-moe ladder)")
+
+
+def add_model_entry(rep, overrides, write=False, minimal=False):
+    """Create the smallest working preset entry for one model dir.
+
+    Never overwrites. An unknown architecture starts in AUTO layout on purpose:
+    no n-cpu-moe, no n-gpu-layers, no tensor override - anything that sets
+    tensor_buft_overrides makes --fit give up (FND-066), and a guessed
+    n-cpu-moe is how a new arch inherits numbers that do not apply to it.
+    """
+    models = overrides.setdefault("models", {})
+    rel = rep["rel"]
+    if rel in models:
+        log("[=] {} already has a preset entry - not overwritten".format(rel))
+        return 0
+    ctx_cap = int(rep["meta"].get("ctx_train") or 65536)
+    params = {"ctx-size": min(65536, ctx_cap), "parallel": 1}
+    params.update(rep["required"])
+    params.update(rep["sampling"])
+    leaf = rel.split("\\")[-1].split("/")[-1]
+    entry = {
+        "id": leaf,
+        "alias": [leaf],
+        "params": params,
+        "auto_layout": True,
+        "note": ("AUTO layout: no n-cpu-moe / n-gpu-layers / override-tensor, "
+                 "let --fit place the layers; after it runs, --tune-sweep the "
+                 "n-cpu-moe ladder, then add spec-* / -ot for a Tuned entry"),
+    }
+    if rep["arch"]:
+        entry["arch"] = rep["arch"]
+    if not minimal:
+        log("  (no measured ladder yet -> AUTO layout regardless of --minimal)")
+    log("  proposed entry:")
+    for line in json.dumps({rel: entry}, ensure_ascii=False,
+                           indent=2).splitlines():
+        log("    " + line)
+    if not write:
+        log("[preview] re-run with --yes to write preset-overrides.json")
+        return 0
+    models[rel] = entry
+    save_overrides(overrides)
+    log("[OK] {} written to {}".format(rel, OVERRIDES_PATH.name))
+    log("     next: update-launchers.bat --yes   (regenerate the ini)")
+    return 0
+
+
+def intake_command(args, chat, dirs, profiles, overrides):
+    if not overrides:
+        overrides = {"version": 2, "global": {}, "models": {}}
+    name = args.arch_probe or args.add_model
+    rel, info = resolve_model_dir(name, chat, dirs)
+    if info is None:
+        log("[X] no scanned model dir matches '{}'".format(name))
+        log("    scanned: " + ", ".join(sorted(dirs)[:20]))
+        return 2
+    rep = probe_model_dir(rel, info, chat, profiles)
+    print_probe(rep)
+    if args.add_model:
+        return add_model_entry(rep, overrides, write=args.yes,
+                               minimal=args.minimal)
+    return 0
+
+
 def load_registry():
     if not REGISTRY.exists():
         raise SystemExit(
@@ -3428,6 +3686,17 @@ def main():
                          "no preset-overrides.json entry yet (DEC-001: without "
                          "this flag such models abort the run with exit code 2 "
                          "so nothing half-configured reaches the router)")
+    ap.add_argument("--arch-probe", metavar="DIR",
+                    help="read one model's GGUF head + tensor table and print "
+                         "architecture, split shards, engram, embedded MTP, the "
+                         "matching profile and its required params (read-only)")
+    ap.add_argument("--add-model", metavar="DIR",
+                    help="create a preset-overrides.json entry for a model dir "
+                         "from the arch probe (AUTO layout; never overwrites an "
+                         "existing entry; preview unless --yes)")
+    ap.add_argument("--minimal", action="store_true",
+                    help="with --add-model: keep the entry as small as possible "
+                         "(this is already the default for an unmeasured arch)")
     ap.add_argument("--ini-diff", action="store_true",
                     help="show the section/key diff of models-config.ini "
                          "without writing anything")
@@ -3492,7 +3761,7 @@ def main():
         log("  registry             : {}  exists={}".format(
             REGISTRY, REGISTRY.exists()))
         log("  profiles             : {}  exists={}".format(
-            PROFILES_PATH, PROFILES_PATH.exists()))
+            profiles_path(), profiles_path().exists()))
         log("  overrides            : {}  exists={}".format(
             OVERRIDES_PATH, OVERRIDES_PATH.exists()))
         log("  blacklist            : {}  exists={}".format(
@@ -3541,6 +3810,14 @@ def main():
         save_registry(reg)
         log("[OK] registry written: {}".format(REGISTRY))
         return
+
+    # New-architecture intake needs a scan but no registry: a fresh machine has
+    # no launcher-models.json yet, and probing/adding the first new-arch model
+    # is exactly what you do before --extract. So it runs right here.
+    if args.arch_probe or args.add_model:
+        dirs, _mtp = scan_chat(chat)
+        return intake_command(args, chat, dirs, load_profiles(),
+                              load_overrides() or {})
 
     reg = load_registry()
     profiles = load_profiles()
