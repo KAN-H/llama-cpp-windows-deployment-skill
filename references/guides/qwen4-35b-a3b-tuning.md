@@ -106,6 +106,10 @@ temp = 1.0 ; top-p 0.95 ; top-k 20 ; min-p 0
 
 262K 加载下限：n28=16,004 MiB（余 307，太紧）、n30=15,164、n32=14,040、**n34=12,916（余 3,395，选它）**。
 
+两组对照（262K/MTP2）：`moe-cache-mib 512` = **27.8 t/s（−58%）**，确认关闭；
+`load-mode none` = 72.3 t/s / prefill 865 但提交 **49.5 GiB**，`dio` = 73.2 / 919 / 49.6 GiB。
+默认 `mmap`（32 GiB 提交）；`none/dio` 只在整机专用、提交余量 >20 GiB 时临时用。
+
 Router 端到端：Q12 加载+短问答 6.7 s；视觉 96×96 红图 → “Red”（1,062 prompt token）；工具
 `get_weather({"city":"Paris"})`；90K prompt prefill 548 t/s，同前缀第二问 cached 89,548 → 2.0 s。
 
