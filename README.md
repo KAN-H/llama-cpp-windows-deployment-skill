@@ -10,7 +10,7 @@
 
 | File | Description |
 |------|-------------|
-| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.14) |
+| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.17.2) |
 | **[`references/INDEX.md`](./references/INDEX.md)** | **Quick index** — session logs / guides / assets, plus the **authoritative code-path table** |
 | [`references/assets/gemma4-menu-scripts.bat`](./references/assets/gemma4-menu-scripts.bat) | Full 10-option Gemma 4 launch menu (Q5/Q8, QAT, MTP, 26B-A4B) |
 | [`references/assets/qwen-scripts.bat`](./references/assets/qwen-scripts.bat) | Qwen 3-tier deployment scripts (bare / external draft / built-in MTP) |
@@ -46,9 +46,11 @@
 | [`references/sessions/20261205-qwen4-35b-a3b-tuning-report.md`](./references/sessions/20261205-qwen4-35b-a3b-tuning-report.md) | **Qwen4-35B-A3B rollout + new-arch intake** — shard-2 engram, neighbour-profile trap, CLI `--load-mode` precedence, `[*] n-gpu-layers` vs `--fit`, 5 root causes |
 | [`references/sessions/20261201-launcher-tuning-ui-report.md`](./references/sessions/20261201-launcher-tuning-ui-report.md) | **Turning parameters into UI knobs** — the preset / Router / client three-layer precedence, 9 real bugs found while wiring it, byte-level `.bat` editing rules, a 10-item checklist for adding a tunable |
 | [`references/sessions/20261130-qwen36-q8-mtp-vision-report.md`](./references/sessions/20261130-qwen36-q8-mtp-vision-report.md) | **Qwen3.6-35B-A3B UD-Q8_K_XL 262K + MTP + vision on 16GB** — `spec-draft-n-ubatch` free VRAM, MoE n-max 2 optimum, n-cpu-moe wall 34, image-token OOM wall |
-| [`scripts/launcher_gen/`](./scripts/launcher_gen/README.md) | **Launcher ecosystem generator** — scans models, renders 3 menu `.bat` launchers + `models-config.ini`; portable via `LAUNCHER_DIR` / `CHAT_DIR` |
+| [`scripts/launcher_gen/`](./scripts/launcher_gen/README.md) | **Launcher ecosystem generator** — scans models, renders 3 menu `.bat` launchers + `models-config.ini`; portable via `LAUNCHER_DIR` / `CHAT_DIR`; `--arch-probe` / `--add-model` for onboarding a new architecture |
 | [`scripts/mtp_graft.py`](./scripts/mtp_graft.py) | MTP head grafting tool — self-contained GGUF surgery with 12 gates (`--check` / `--go` / `--audit`) |
 | [`scripts/q6-tuning/`](./scripts/q6-tuning/README.md) | **Q6 probe set** — metadata / single-config probe / multi-turn / apply / regression gates (portable) |
+| [`scripts/qwen4-tuning/`](./scripts/qwen4-tuning/README.md) | **Qwen4 probes + raw data** — portable `--moe-cache-mib` A/B (two rounds, reverse order, VRAM peak sampling); the 2026-12-05 run shows the cache still costs 14–30% decode at 64K with ~7 GiB free, and 3000 MiB is worse than 4000 |
+| [`scripts/tests/test_scan_shards.py`](./scripts/tests/test_scan_shards.py) | **Split-shard & profile gates** (10 cases) — `-00002-of-00002.gguf` must stay a shard and never become a second model; the `arch` hard gate must reject a sibling family's profile; bundled profiles must resolve without a local copy |
 | [`scripts/tests/test_mtp_graft.py`](./scripts/tests/test_mtp_graft.py) | Grafting gate tests — 17 cases (1 positive + 16 negative), sub-second, no real model needed |
 
 ## 🎯 When to Use
@@ -67,7 +69,7 @@
 ## 🧰 Prerequisites
 
 - **Windows 10/11** (64-bit) with or without WSL2
-- **llama.cpp** precompiled package (`b10056 – b10713+`)
+- **llama.cpp** precompiled package (`b10056 – b12977+`)
 - **NVIDIA GPU** with driver ≥ 610.47 (for GPU offloading)
 - **GGUF models** — standard, QAT-UD, or MTP variants
 - **PowerShell + CMD** environment
