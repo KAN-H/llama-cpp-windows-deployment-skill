@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.17.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-05（Qwen4 复核：-b/-ub 成对提升 + engram --ple 换精度 + decode 天花板结论；key 存储形态定案：文件优先并以 `--api-key-file` 传入使明文不上命令行；`chmod 0600` 在 Windows 是空操作，改用 `icacls` 去继承到「本人 + SYSTEM」；新增 `rotate_api_key.py --harden` 与 ACL 闸门）
+> **版本**: v3.17.1 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-05（Qwen4 复核：-b/-ub 成对提升 + engram --ple 换精度 + decode 天花板结论；key 存储形态定案：文件优先并以 `--api-key-file` 传入使明文不上命令行；`chmod 0600` 在 Windows 是空操作，改用 `icacls` 去继承到「本人 + SYSTEM」；新增 `rotate_api_key.py --harden` 与 ACL 闸门）
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 
@@ -278,6 +278,11 @@ pause
   `-t 8` 更慢。瓶颈是 CPU 侧专家的内存带宽。同 build 的 **RTX 5090 32GB** 在 44K prompt 也只有
   decode 62.8；网上 130–160 t/s 的截图是 **Strata**（独立引擎，全部专家吃满 23 GiB 显存，需 32GB 卡，
   在 12GB RTX 5070 上只有 7–8.5 t/s）。
+- **换量化（Q4→Q5/Q6/Q8）先算三条硬约束**：本机只有 C:/D: 是 NVMe（E:/F: 机械盘，engram 不能放）；
+  内存要装得下"权重 + engram 缓存"；MTP 头随量化长大（0.59→0.71→0.92→1.72 GB）且常驻显存。
+  用 `n-cpu-moe` 阶梯推：每层 **562 MiB**、吞吐 ≈ `1/(CPU层数×每层专家字节)`。
+  ⇒ **Q5_K_S 是唯一接近免费的一步**（+3% 专家字节，−15% KLD）；Q6/Q8 被内存和盘挡住；
+  **想要更快应该往下换 Q3_K_XL（~100 t/s）**，不是往上。换量化后必须重扫 `n-cpu-moe`。
 
 #### 3C：Phi-4-mini CPU 推理（9GB 内存受限场景）
 

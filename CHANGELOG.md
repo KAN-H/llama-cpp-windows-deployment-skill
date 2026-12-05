@@ -2,6 +2,18 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.17.1] - 2026-12-05
+
+### Added — Qwen4 量化阶梯（换 Q5/Q6/Q8 或往下 Q3）
+- 用 `n-cpu-moe` 阶梯标定「每层 562 MiB / 吞吐 ≈ 1/(CPU层数×每层专家字节)」，
+  34→40 层验证误差 4%（predict 61.7/822 vs 实测 64.4/817）。
+- 结论：`Q5_K_S` 是唯一接近免费的一步（+3% 专家字节、−15% KLD、n35、约 −6% 速度）；
+  `Q6_K_XL`/`Q8_K_XL` 在本机先被 NVMe 容量（46.2 GiB 可用）和内存（Q8 需 48.4 GiB > 47.4 GiB）挡住；
+  **想更快应往下换 `Q3_K_XL`**（~100 t/s decode / ~1,350 prefill，代价 −1 pt 准确率）。
+- 从 Q4 往上任务准确率是平的（94.0→95.3→94.8），只有 mean KLD 在降 —— 升级买到的是分布保真度，
+  不是成功率。换量化后必须重扫 `n-cpu-moe`。
+- 记录 E:/F: 是机械盘、engram 必须留在 NVMe；MTP 头随量化长大且不被 `n-cpu-moe` 覆盖。
+
 ## [v3.17.0] - 2026-12-05
 
 ### Added — Qwen4 复核（同日实机 A/B）
