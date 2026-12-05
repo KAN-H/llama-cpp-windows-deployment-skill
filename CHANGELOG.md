@@ -2,6 +2,43 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.15.0] - 2026-12-05
+
+### Added — 两个可移植运维脚本（401 归属 / API key 轮换）
+- **新增 `scripts/auth_diag_proxy.py`**（纯 stdlib）：llama-server 拒绝 key 时只打印
+  `unauthorized: Invalid API Key`，没有 IP / UA / 路径。`--scan <log>` 回放已有日志的
+  unauthorized 时间线；`--port 8092` 起反向代理，401 打印来源 IP、归属、User-Agent、
+  携带 key 与当前有效 key 的指纹对比，退出时按来源汇总。
+  可移植：`--root` / `--key-file` / `--log-file`，对应 `LLAMA_ROOT` / `LLAMA_KEY_FILE` /
+  `LLAMA_LOG_FILE`；脚本在 `launcher/` 下时仍按部署布局推导默认值，换目录零参数也能跑。
+  网段分类覆盖 `127/8`、`10/8`、`172.16/12`、`192.168/16`、`169.254/16`、`fc00::/7`、
+  `fe80::/10`，并把 IPv4-mapped IPv6 折回 IPv4 —— 不再把局域网/本机 401 报成「外网」。
+- **新增 `scripts/rotate_api_key.py`**：`--launcher-dir` / `--root` / `--key-file` /
+  `--no-regen`（旧名 `--no-regenerate` 保留为别名），对应 `LAUNCHER_DIR` / `LLAMA_ROOT` /
+  `LLAMA_KEY_FILE`。`--show` 看 key 来源，`--check` 只扫描（live 文件仍有旧 key 字面量时
+  返回 1），`--scope all` 连 `plan/`、`logs/`、`backup/` 副本一起清。
+  重新生成不再硬依赖 `.venv` 或某个 `.bat`：用当前解释器，依次找同目录
+  `update_launchers.py` → `update-launchers.bat`，都没有就跳过并提示 `--no-regen`。
+- **新增 `scripts/tests/test_portable_scripts.py`**：6 组可移植性闸门 —— 源码无盘符绝对路径、
+  两个脚本在任意目录 `--help` 可运行、`--no-regen` 别名存在、网段分类边界、`--show/--check`
+  不依赖脚本所在位置、`--scan` 相对路径按 `--root` 解析。
+
+### Changed
+- SKILL.md 升 v3.15.0：触发词新增「401 / 鉴权失败」「API key 轮换」两组；§四 Step 4
+  补充两个脚本的用法与覆盖参数；§九 验证清单新增「401 来源可定位」「key 无字面副本」；
+  §十 维护 SOP 第 4 步指向 §6D。
+- **SKILL.md 新增 §6D「主题提交与索引」**：一个 commit = 一个可复述、可验证的主题；
+  提交前看暂存集，密钥/日志/预览产物不入库；提交信息写「现象 → 根因 → 修复」；
+  提交后打印 `git log --oneline -1` + `git show --stat HEAD`；主题索引锚点用文件名而不是
+  本机提交号。
+- `README.md` / `references/INDEX.md`：脚本清单增加 `auth_diag_proxy.py` 与 `rotate_api_key.py`。
+
+### Fixed
+- `scripts/launcher_gen/llama_hub.py`：`_tps_now()` 遇到 `tuning.source = inherited-from:*`
+  的条目返回 `None` —— 继承自别的条目的调优不再冒充「当前设置实测速度」。
+- `scripts/launcher_gen/update_launchers.py`：`vram_verdict()` 对继承调优条目返回
+  `(None, None, None)` —— 显存判定显示「无校准」，而不是误导性绿灯。
+
 ## [v3.14.0] - 2026-12-04
 
 ### Added — 长会话 OOM 的真相：主机提交（commit）不是显存

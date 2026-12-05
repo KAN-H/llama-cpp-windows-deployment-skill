@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.14.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-04（长会话 OOM 归因：`CUDA error: out of memory` 炸在 `ggml_cuda_copy_tensor_n` 时查的是**主机提交**不是显存；`--cache-ram` / `--ctx-checkpoints` 默认预算 10.1 GiB 远超实际余量，1024/8 即可；新增 `scripts/commit_probe.py`、§5.8 与四条提交判据）
+> **版本**: v3.15.0 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12843 | **更新**: 2026-12-05（技能载荷新增两个可移植运维脚本：`auth_diag_proxy.py` 定位 401 来源、`rotate_api_key.py` 轮换 key；部署路径全部用 `--root` / `--key-file` / `--log-file` / `--no-regen` 与环境变量覆盖；新增 §6D 主题提交与索引、可移植性自检）
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 
@@ -42,6 +42,8 @@ user-invocable: true
 | 空闲卸载 / 内存吃紧 | "sleep-idle-seconds", "内存占满", "空闲卸载", "唤醒慢", "工作集", "提交内存" → §3I ｜ §6C |
 | 长会话 OOM / 提交 | "长会话崩了", "跑几小时就崩", "ggml_cuda_copy_tensor_n", "显存还有却 out of memory", "-1073740791", "0xC0000409", "cache-ram", "ctx-checkpoints", "swa-checkpoints", "上下文检查点", "提交上限", "commit", "cudaStreamSynchronize" → §5.8 ｜ [`scripts/commit_probe.py`](./scripts/commit_probe.py) ｜ [`references/sessions/20261204-longctx-oom-commit-report.md`](./references/sessions/20261204-longctx-oom-commit-report.md) |
 | 参数界面 / 改 bat | "调优中心", "参数不生效", "改 ini 没用", "Router 级参数", "models-max", "-t 不生效", "改 .bat 乱了", "备份覆盖" → §6C ｜ [`references/sessions/20261201-launcher-tuning-ui-report.md`](./references/sessions/20261201-launcher-tuning-ui-report.md) ｜ [`scripts/router_knobs.py`](./scripts/router_knobs.py) |
+| 401 / 鉴权失败 | "401", "unauthorized", "Invalid API Key", "谁在连我", "不知道哪个程序", "鉴权失败", "来源 IP" → §四 Step 4 ｜ [`scripts/auth_diag_proxy.py`](./scripts/auth_diag_proxy.py) |
+| API key 轮换 | "换 key", "rotate api key", "api-key.txt", "密钥泄漏", "key 不一致", "旧 key" → §四 Step 4 ｜ [`scripts/rotate_api_key.py`](./scripts/rotate_api_key.py) |
 | 版本升级 / 驱动提速 | "1.0.0", "b12xxx", "升级后没变快", "2.2 倍", "moe-cache", "moe-cache-mib", "专家缓存", "余量体检" → [`references/guides/version-upgrade-and-vram-budget.md`](./references/guides/version-upgrade-and-vram-budget.md) ｜ 实测 [`references/sessions/20261115-v1-upgrade-moe-cache-report.md`](./references/sessions/20261115-v1-upgrade-moe-cache-report.md) |
 
 ## 二、Prerequisites（前置条件）
@@ -483,6 +485,10 @@ llm = ChatOpenAI(
 - 配置要点：`maxInputTokens` 必须 ≤ 服务端 `-c`（64K→约 60000，128K→128000）；`settings` 键名须与模型 `id`/`name` 一致；`supportsReasoningEffort` 勿含 llama-server 不支持的 `"none"`（建议 low/medium/high）；`apiKey` 与启动器 `--api-key` 一致
 - 服务端须 `--host 0.0.0.0` + `--api-key`（见上表）
 
+**401 排查与 key 轮换（可移植脚本，2026-12-05 新增）**：
+- 服务端日志对拒绝的 key 只有一行 `W srv operator(): unauthorized: Invalid API Key`，**没有 IP / UA / 路径**（`-lv` 也不补）。用 [`scripts/auth_diag_proxy.py`](./scripts/auth_diag_proxy.py)：`--scan <log>` 回放已有日志的 unauthorized 时间线；要抓现行就 `--port 8092` 起个 stdlib 反向代理，401 会打印来源 IP、归属（本机 / 局域网 / 外网）、User-Agent、携带 key 与当前有效 key 的指纹对比。所有路径可覆盖：`--root` / `--key-file` / `--log-file`，对应环境变量 `LLAMA_ROOT` / `LLAMA_KEY_FILE` / `LLAMA_LOG_FILE`。
+- 换 key 用 [`scripts/rotate_api_key.py`](./scripts/rotate_api_key.py)：`--launcher-dir` / `--key-file` / `--no-regen`；`--show` 看当前 key 来源（env 会覆盖文件），`--check` 只扫描、返回 1 表示旧 key 还以字面量留在 live 文件里，`--scope all` 连 `plan/`、`logs/`、`backup/` 副本一起清。重新生成用**当前解释器**并只找 `update_launchers.py` / `update-launchers.bat`，找不到就跳过 —— 不再硬依赖 `.venv`。
+
 ### Step 5：Tool Calling 工具调用（内置，无需安装）⭐ 2026-08-03 实测
 
 **llama.cpp 工具调用是内置功能，无需安装任何额外 tools**。存在两套完全独立的机制：
@@ -589,6 +595,18 @@ if "%AGENT_TOOLS%"=="all" ( set "TOOLS_ARG=--tools all" ) else ( set "TOOLS_ARG=
   ASCII 严格解码、保留原 EOL（CRLF 不被改成 LF）、只改一行且保留行尾 ` ^`、写后断言该 flag 恰好出现 1 次、
   值未变就不写盘、同一秒多次备份自动加后缀、并同步 bat 注释里的 `[router-knobs] k=v` 标记。
   手工「字符串 replace 注入参数」在这个仓库里静默失败过，必须断言。
+
+#### 6D：主题提交与索引（2026-12-05 沉淀）
+
+> 一次会话常同时改「代码 × 配置 × 文档」。全塞进一个 commit，事后既查不到、也回滚不了。
+> 规则只有一句：**一个 commit = 一个可复述、可验证的主题**。
+
+- **先分主题，再 `git add`**：按「修了什么行为」分组（例：鉴权来源分类 / 预算读数 / 预览副作用），不要按文件类型分组。
+- **提交前看暂存集**：`git status --short` + `git diff --cached --stat`。密钥文件（`api-key.txt`、`.llama-server-keys.json`）、日志、`backup/preview/` 永不入库。
+- **提交信息写三段**：现象 → 根因 → 修复；正文逐条列改动，便于 `git log --grep` 检索。
+- **提交后打印证据**：`git log --oneline -1` + `git show --stat HEAD`，确认只含预期文件；工作区只剩本来就未跟踪的本地产物。
+- **维护主题索引（可选但强烈推荐）**：单独一份 Markdown 按主题列「主题 → 文件 → 你要看的东西」。锚点用**文件名**，不用本机提交号 —— 提交号只对当前仓库有意义，复制到技能或别的机器上就是噪声。
+- **索引只写方法，不写实例**：把「怎么分组、怎么验证」写进技能；「这次分了哪几组、哈希是多少」留在项目仓库。
 
 ## 五、MoE 显存预算与卸载 ⭐ 2026-09-13 新增（主机提交见 §5.8）
 
@@ -969,6 +987,9 @@ python scripts\commit_probe.py --sample 120 --interval 0.5         # 跑长会�
       且该条目的 `cache-ram / ctx-checkpoints` 合计 ≤ 2.5 GiB（默认 8192/32 = 10.1 GiB 属越线）
 - [ ] **错误分流口径已对齐**：`ggml_cuda_copy_tensor_n` / `cudaStreamSynchronize` ⇒ 查提交；
       `cuMemSetAccess` / `failed to allocate` ⇒ 查显存（见 §5.8）
+- [ ] **401 来源可定位**：`auth_diag_proxy.py --scan <log>` 能列出 unauthorized 时间线；
+      需要 IP 时用 `--port 8092` 起代理复现，按来源汇总里没有「外网」误报
+- [ ] **key 无字面副本**：`rotate_api_key.py --check` 返回 0（live 文件 0 处旧 key 字面量）
 
 ## 十、技能版本维护 SOP（2026-08-29 新增）
 
@@ -979,7 +1000,7 @@ python scripts\commit_probe.py --sample 120 --interval 0.5         # 跑长会�
 - [ ] 3. 同步 `.agents` 部署副本 —— **只同步技能载荷**：`SKILL.md`、`CHANGELOG.md`、`README.md`、
        `LICENSE`、`references/`、`scripts/`（见 `references/INDEX.md` §7「发布边界」）
 - [ ] 4. **确认没有维护者本地材料混进公开仓库** —— 开发过程材料、一次性维护脚本与
-  内部 provenance 记录均**既不同步也不提交**；提交前看清暂存集
+  内部 provenance 记录均**既不同步也不提交**；提交前看清暂存集，并按 §6D 拆主题提交
 - [ ] 5. 记录 one-line reason（可选写入 repo memory）
 - [ ] 6. **验证副本逐字节一致**（载荷范围）；若新文档引入了本机绝对路径，先改占位符再同步
 

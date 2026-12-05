@@ -2830,6 +2830,9 @@ def vram_verdict(entry, params, ctx=None, n=None, kv_k=None):
     no calibration yet, which is NOT the same as "fine" - callers must say so
     rather than showing a green light.
     """
+    tuning = entry.get("tuning") or {}
+    if str(tuning.get("source") or "").startswith("inherited-from:"):
+        return None, None, None
     p = dict(params)
     if ctx is not None:
         p["ctx-size"] = ctx

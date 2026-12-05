@@ -164,13 +164,16 @@ def _gb(path):
 
 
 def _tps_now(entry, params):
-    """Speed of the setting that is actually in use; falls back to the best.
+    """Speed of the setting that is actually in use, when measured.
 
     FND-067: measurements may live under measured / measured_realctx /
     measured_benchctx, so ask update_launchers rather than reading the legacy
     key directly. bench-ctx numbers are skipped entirely - they are not
     comparable with a router-context configuration.
     """
+    tuning = entry.get("tuning") or {}
+    if str(tuning.get("source") or "").startswith("inherited-from:"):
+        return None
     meas, origin = U.measured_points(entry)
     if origin == "benchctx":
         return None
@@ -182,6 +185,7 @@ def _tps_now(entry, params):
         for m in meas:
             if m.get("n-cpu-moe") == cur:
                 return m["tps"]
+        return None
     return max(meas, key=lambda m: m["tps"])["tps"]
 
 

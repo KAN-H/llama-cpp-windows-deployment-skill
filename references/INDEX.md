@@ -143,6 +143,8 @@
 | [`scripts/vision_probe.py`](../scripts/vision_probe.py) | **视觉尺寸探针**（纯 stdlib）：噪点 PNG 逐档升分辨率 → 图片 token / 墙钟 / 显存 / 服务是否被打死；`--extra-args "--image-max-tokens 1024"` 对比设上限前后；Qwen3.6 类视觉塔 `图片 token=(边长/32)²` 就是它量的 |
 | [`scripts/router_knobs.py`](../scripts/router_knobs.py) | **Router 级参数编辑器**（纯 stdlib）：`--list` / `--plan` / `--set` 单个启动 bat 上的 `--sleep-idle-seconds` / `--load-mode` / `-t` / `-np` / `--models-max` 等；ASCII 严格、保留原 EOL 与 ` ^`、写后断言单次出现、值未变不写盘、备份加后缀、同步 `[router-knobs]` 注释标记 |
 | [`scripts/commit_probe.py`](../scripts/commit_probe.py) | **主机提交（commit）探针**（纯 stdlib、只读）：打印提交账本（物理 / 页面文件 / 上限 / 已用 / 余量）+ 各 `llama-server` 私有提交（psapi `PrivateUsage`）；`--budget --cache-ram N --ctx-checkpoints N` 直接判配置能不能活；`--sample SECONDS` 抓长会话期间的提交峰值；`--json` 给面板。**长会话 OOM 的第一件工具** |
+| [`scripts/auth_diag_proxy.py`](../scripts/auth_diag_proxy.py) | **401 来源定位**（纯 stdlib）：`--scan` 回放日志里的 unauthorized 时间线；`--port` 起反向代理，401 打印来源 IP / 归属（本机 / 局域网 / 外网）/ UA / key 指纹对比，退出时按来源汇总。路径全可覆盖：`--root` / `--key-file` / `--log-file` |
+| [`scripts/rotate_api_key.py`](../scripts/rotate_api_key.py) | **API key 轮换 / 体检**：`--show` 看来源、`--check` 只扫描（有 live 字面量返回 1）、`--scope all` 连 history 副本一起清；`--launcher-dir` / `--root` / `--key-file` / `--no-regen` 全部可覆盖，重生成用当前解释器、不依赖 `.venv` |
 | [`scripts/launcher_gen/update_launchers.py`](../scripts/launcher_gen/update_launchers.py) | **启动器生成器**：扫描 → 渲染 3 个菜单 `.bat` + `models-config.ini`；读 `LAUNCHER_DIR` / `CHAT_DIR` |
 | [`scripts/launcher_gen/update-launchers.bat`](../scripts/launcher_gen/update-launchers.bat) | 生成器的 Windows 入口（纯 ASCII） |
 | [`scripts/launcher_gen/llama_hub.py`](../scripts/launcher_gen/llama_hub.py) | 交互式门面：菜单 / `--guide` / `--diagnose` / `--write-docs` |
