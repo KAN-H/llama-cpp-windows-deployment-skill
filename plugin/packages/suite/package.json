@@ -1,0 +1,20 @@
+{
+  "name": "@kan-h/dsh-llamacpp-suite",
+  "version": "0.1.0",
+  "description": "One install that brings the llama.cpp panel, the local model router bridge and the deployment skill into DSH.",
+  "type": "module",
+  "files": [
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@kan-h/dsh-llamacpp": "workspace:*",
+    "@kan-h/dsh-local-llm-shim": "workspace:*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

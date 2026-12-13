@@ -1,0 +1,22 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/llamacpp: {}
+
+  packages/local-llm-shim: {}
+
+  packages/suite:
+    dependencies:
+      '@kan-h/dsh-llamacpp':
+        specifier: workspace:*
+        version: link:../llamacpp
+      '@kan-h/dsh-local-llm-shim':
+        specifier: workspace:*
+        version: link:../local-llm-shim

@@ -1,0 +1,15 @@
+{
+  "name": "llama-cpp-windows-deployment-plugin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "check": "node tools/check-workspace.mjs",
+    "test": "node tools/check-workspace.mjs"
+  },
+  "license": "Apache-2.0"
+}
