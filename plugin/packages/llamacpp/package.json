@@ -4,6 +4,9 @@
   "description": "DSH plugin and standalone Web UI for llama.cpp on Windows: model router management, parameter tuning, install guide, run metrics.",
   "type": "module",
   "main": "index.js",
+  "bin": {
+    "llamacpp-panel": "./bin/serve.mjs"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -14,6 +17,7 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
+    "bin",
     "lib",
     "core",
     "clients",

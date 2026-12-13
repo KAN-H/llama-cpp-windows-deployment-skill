@@ -185,6 +185,19 @@ export function createCore(options = {}) {
 
   // ------------------------------------------------------------- executors
 
+  /** Parse the launcher's `--json` output; undefined when it is not usable. */
+  function parseJsonOutput(text) {
+    const raw = String(text || '');
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start < 0 || end <= start) return undefined;
+    try {
+      return JSON.parse(raw.slice(start, end + 1));
+    } catch {
+      return undefined;
+    }
+  }
+
   async function runReadAction(action) {
     const spec = READ_ACTIONS[action];
     if (!spec) throw new Error(`unsupported read action: ${action}`);
@@ -199,6 +212,7 @@ export function createCore(options = {}) {
     });
     const verdict = result.error ? result.error : describeExit(spec.kind, { ...result, timeoutMs: cfg.timeoutMs });
     log(`action=${action} exit=${result.exitCode} timedOut=${result.timedOut} ms=${result.elapsedMs}`);
+    const data = spec.json ? parseJsonOutput(result.text) : undefined;
     return {
       type: 'command',
       action,
@@ -211,7 +225,11 @@ export function createCore(options = {}) {
       truncated: result.truncated,
       charCount: result.charCount,
       python: result.command?.python,
+      // Two different things: `json` says the route is machine-readable,
+      // `data` is the parsed payload the panel actually renders. Dropping
+      // `data` leaves the panel with a text blob it cannot use.
       json: Boolean(spec.json),
+      data,
       text: result.text,
     };
   }

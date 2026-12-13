@@ -14,6 +14,7 @@ import http from 'node:http';
 
 import { handleRequest } from '../routes/dispatch.js';
 import { ROUTE_SPECS } from '../routes/registry.js';
+import { isStaticPath, readStatic } from './static.js';
 
 /**
  * @param {object} core result of createCore()
@@ -31,6 +32,20 @@ export function createRequestListener(core, options = {}) {
     } catch {
       pathname = '';
     }
+
+    // The shell and its assets load before any token exists, so they are
+    // served unauthenticated; only the API below requires one.
+    if ((req.method === 'GET' || req.method === 'HEAD') && isStaticPath(pathname)) {
+      const asset = readStatic(pathname);
+      res.writeHead(asset.status, {
+        'content-type': asset.contentType,
+        'cache-control': 'no-store',
+        'content-length': asset.body.length,
+      });
+      res.end(req.method === 'HEAD' ? undefined : asset.body);
+      return;
+    }
+
     const spec = byPath.get(pathname);
     if (!spec) {
       res.writeHead(404, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });

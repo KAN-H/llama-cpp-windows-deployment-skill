@@ -60,7 +60,15 @@ export function statusFor(spec, result) {
     return paramStatus(result?.code);
   }
   if (spec.id === 'status') return 200;
-  if (result?.ok === false) return spec.id === 'inventory' ? 503 : 404;
+  if (result?.ok === false) {
+    // Only "the file is absent" is a 404. Endpoints that model an unavailable
+    // upstream (router offline, no key yet) answer 200 with ok:false in the
+    // body, like the DSH routes always did; a 404 there is both wrong and
+    // noisy in the browser console.
+    if (spec.id === 'inventory') return 503;
+    if (spec.id === 'ini' || spec.id === 'docs') return 404;
+    return 200;
+  }
   return 200;
 }
 

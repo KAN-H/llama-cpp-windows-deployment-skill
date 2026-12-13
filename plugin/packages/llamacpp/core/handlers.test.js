@@ -24,6 +24,40 @@ test('a failing collaborator yields ok:false instead of throwing', async () => {
   assert.match(result.error, /boom/);
 });
 
+test('a json read action returns the parsed payload, not just a flag', async () => {
+  const core = createCore({
+    config: {},
+    services: {
+      runHubCommand: async () => ({
+        ok: true, exitCode: 0, timedOut: false, elapsedMs: 4,
+        text: '{"ok": true, "models": [{"rel": "m", "tunables": []}]}',
+        truncated: false, charCount: 48,
+      }),
+    },
+  });
+  const wrapped = await core.handlers.runAction({ action: 'params-json' });
+  assert.equal(wrapped.ok, true);
+  assert.equal(wrapped.result.json, true, 'the route is marked machine-readable');
+  assert.equal(wrapped.result.data.ok, true, 'the parsed payload must be present');
+  assert.equal(wrapped.result.data.models[0].rel, 'm');
+});
+
+test('a json read action with unparsable output still reports the text', async () => {
+  const core = createCore({
+    config: {},
+    services: {
+      runHubCommand: async () => ({
+        ok: false, exitCode: 1, timedOut: false, elapsedMs: 4,
+        text: 'Traceback (most recent call last): boom',
+        truncated: false, charCount: 35,
+      }),
+    },
+  });
+  const wrapped = await core.handlers.runAction({ action: 'params-json' });
+  assert.equal(wrapped.result.data, undefined);
+  assert.match(wrapped.result.text, /boom/);
+});
+
 test('a disabled write never reaches the CLI', async () => {
   let calls = 0;
   const core = createCore({

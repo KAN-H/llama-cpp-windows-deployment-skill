@@ -13,10 +13,12 @@
 | T03 | **done** | 独立壳：token、401/403/404/405/413、19 条全部挂载 |
 | T04 | **done** | DSH 适配器：默认 6 工具、`allowLaunch` 时 7 个、19 条 exact 路由、无 webServer 时仍可用 |
 | T05 | **done** | 作业模型：状态机、单调进度、重启后 `interrupted`、同 kind 串行、取消（运行中/排队中）、id 防穿越 |
-| T06 | **进行中** | 宿主接缝 + vendored 面板本体：bundle id 对齐、`vm` 求值通过、patch 默认全关；**面板尚未宿主无关化**（仍是 DSH bundle） |
-| T07–T20 | 未开始 | — |
+| T06 | **done** | 单一源 → 两种入口：DSH bundle 原样、standalone 由 `clients/panel/build.mjs` 生成（不改面板源码）；真机 8 视图截图 0 错误 |
+| T07 | 未开始 | 面板文案仍是中文硬编码（677 条），词典化待做 |
+| T08–T20 | 未开始 | — |
 
-当前 **76 项 `node --test` 全绿**，`pnpm test`（含 workspace 不变量）退出 0。
+当前 **81 项 `node --test` 全绿**，`pnpm test`（含 workspace 不变量）退出 0。
+真机取证：`ops/capture-evidence.mjs`（8 视图 + report.json）与 `ops/compose-gif.py`（动图）。
 
 ## 依赖图
 

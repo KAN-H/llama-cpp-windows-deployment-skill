@@ -159,6 +159,18 @@ test('read routes map their own failures: ini 404, inventory 503, docs 404', asy
   });
 });
 
+test('an offline upstream is 200 with ok:false, not a 404', async () => {
+  const core = makeCore({
+    listRouterModels: async () => ({ ok: false, code: 'key_missing', error: 'no key' }),
+  });
+  await withServer(core, async (server) => {
+    const res = await request(server.base, 'GET', '/api/dsh-llamacpp/router-models', { headers: authed });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, false);
+    assert.equal(res.json.code, 'key_missing');
+  });
+});
+
 test('unknown path is 404 and wrong method is 405', async () => {
   await withServer(makeCore(), async (server) => {
     assert.equal((await request(server.base, 'GET', '/api/dsh-llamacpp/nope', { headers: authed })).status, 404);
@@ -194,5 +206,32 @@ test('a body over the 16 KB cap is 413, not a crash', async () => {
       body: { action: 'diagnose', pad: 'x'.repeat(20 * 1024) },
     });
     assert.equal(res.status, 413);
+  });
+});
+
+test('the shell and its assets are served without a token', async () => {
+  await withServer(makeCore(), async (server) => {
+    const shell = await request(server.base, 'GET', '/');
+    assert.equal(shell.status, 200);
+    assert.match(shell.text, /\/panel\.js/);
+    assert.match(shell.text, /--dsw-alias-bg-base/);
+
+    const panel = await request(server.base, 'GET', '/panel.js');
+    assert.equal(panel.status, 200);
+    assert.match(panel.text, /__llamacppToken/, 'the generated entry adds the token header');
+    assert.match(panel.text, /id: '@kan-h\/dsh-llamacpp'/, 'the same bundle the DSH host loads');
+
+    assert.equal((await request(server.base, 'GET', '/vendor/react.js')).status, 200);
+    assert.equal((await request(server.base, 'GET', '/vendor/react-dom.js')).status, 200);
+  });
+});
+
+test('no path outside the whitelist is readable', async () => {
+  await withServer(makeCore(), async (server) => {
+    for (const path of ['/package.json', '/../package.json', '/vendor/../package.json', '/core/config.js']) {
+      const res = await request(server.base, 'GET', path);
+      assert.equal(res.json?.ok, false, `${path} must not be served`);
+      assert.equal(res.status, 404, path);
+    }
   });
 });
