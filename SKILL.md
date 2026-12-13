@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.17.2 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12977 | **更新**: 2026-12-05 复核纠错（engram "删 shard2" 会打断共用同一主模型的 Auto 档；fit `abort` ≠ 不加载；`-b/-ub` 的 clamp 归因不成立；Qwen3.6 的 944 t/s 属"262K + 无 MTP"档；跨量化阶梯标注为估算；`--moe-cache-mib` 在 64K 复测仍为 −14%~−30% decode）。前序：Qwen4 落地 + 便携生成器补齐新架构接入（`--arch-probe` / `--add-model` / 分片识别）
+> **版本**: v3.17.3 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b12977 | **更新**: 2026-12-13 冷启动可用性 + 参数写入并发安全（冷启动不再抛 `KeyError`；`--extract` 缺模板只跳过；新模型 family 回落；INI 缺失不再假成功；失败回滚新增双哈希校验的 `--param-restore`，不再覆盖并发写入）。前序：engram "删 shard2" 会打断共用同一主模型的 Auto 档；fit `abort` ≠ 不加载
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 

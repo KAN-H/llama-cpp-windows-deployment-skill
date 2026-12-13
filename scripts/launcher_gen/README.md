@@ -186,6 +186,47 @@ python update_launchers.py --yes
 | `--add-model <dir>` | 按探针结果往 `preset-overrides.json` 写一条 **AUTO 布局**条目（不写 `n-cpu-moe` / `n-gpu-layers` / `-ot`）；不加 `--yes` 只预览，已存在的键不覆盖 |
 | `--minimal` | 配合 `--add-model`：保持最小条目（未实测的 arch 本来就写 AUTO，此项显式声明意图） |
 
+### 4.1 `llama-hub.py` 的参数接口（面板与自动化用）
+
+`update_launchers.py` 负责生成物，`llama_hub.py` 负责参数。面板不复制任何校验规则，
+全部走这几条：
+
+| 命令 | 作用 |
+|---|---|
+| `--params-preview --json` | 打印每个模型的可调项、有效值与上限（只读） |
+| `--param-plan <DIR> <KEY> <VALUE> --json` | 只校验一项改动，不写文件 |
+| `--param-plan-unset <DIR> <KEY> --json` | 只校验清除一项本地覆盖 |
+| `--param-set <DIR> <KEY> <VALUE> --json --yes [--expected-sha SHA]` | 校验并写入（先备份） |
+| `--param-unset <DIR> <KEY> --json --yes [--expected-sha SHA]` | 清除本地覆盖 |
+| `--param-restore <BACKUP> --expected-sha SHA --backup-sha SHA --json --yes` | 回滚到某次写入前的备份 |
+
+写入与回滚都在**同一个跨进程锁**（`.preset-overrides.lock`）内完成：
+
+- `--expected-sha` 是预检时看到的文件哈希，变了就拒绝写（`file_changed`）；
+- `--param-restore` 同时校验**写后哈希**（当前文件）与**备份哈希**（备份内容），
+  任一不符即拒绝覆盖，因此失败回滚不会抹掉期间别的进程写进去的改动
+  （`file_changed` / `backup_changed`）；
+- 回滚前把当前文件另存为一份取证备份，mtime 还原成备份的 mtime，
+  避免"内容一样却被判成待重建"。
+
+`--param-restore` 只接受 `backup/preset-overrides.json.bak-<YYYYMMDD-HHMMSS>[-N]`
+这种自家命名，路径穿越一律 `bad_backup_path`。
+
+### 4.2 冷启动（全新机器）
+
+注册表里还没有任何启动器定义时，生成器会明确说"这是冷启动"而不是抛
+`KeyError: 'launchers'`。引导顺序：
+
+1. 把至少一个模板（`references/assets/start-CPU-Toolcall-Launcher.bat` 不需要 GPU）
+   复制进 `launcher/`；
+2. `python update_launchers.py --extract` —— 缺哪个模板就跳过哪个并提示，
+   一个都没有才报错退出；
+3. 之后再 `--fix-moe --yes` 让生成器补菜单项与 `models-config.ini`。
+
+新模型的 family 找不到对应启动器时（例如只有 CPU 启动器却扫到 Qwen 模型），
+生成器会回落到注册表的 `default`，并在日志里写明落到了哪个启动器，
+而不是抛 `KeyError: 'qwen'`。
+
 ---
 
 ## 5. 回归模式 —— 改生成器时的第一道防线

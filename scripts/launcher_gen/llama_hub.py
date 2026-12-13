@@ -16,12 +16,14 @@ whole launcher\\ folder can be moved without editing anything.
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
 import socket
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -58,7 +60,9 @@ LAUNCHERS = {
 }
 
 HUB_FLAGS = {"--write-docs", "--guide", "--diagnose", "--audit",
-             "--menu", "--params", "--params-preview", "--help", "-h"}
+             "--menu", "--params", "--params-preview", "--param-plan",
+             "--param-plan-unset", "--param-set", "--param-unset",
+             "--param-restore", "--help", "-h"}
 
 
 # ------------------------------------------------------------------ api key
@@ -1197,6 +1201,35 @@ TUNABLE = [
     ("batch-size",   "批尺寸",       "int"),
 ]
 
+KV_OPTIONS = ["q8_0", "q4_0", "f16"]
+
+
+def tunable_limits(key, ctx_train, layers):
+    if key == "ctx-size":
+        return 4096, ctx_train or 262144
+    if key == "n-cpu-moe":
+        return 0, layers or 99
+    if key == "batch-size":
+        return 32, 4096
+    return 1, 1 << 20
+
+
+def parse_tunable_value(key, kind, raw, ctx_train, layers):
+    value = str(raw if raw is not None else "").strip()
+    if kind == "kv":
+        if value not in KV_OPTIONS:
+            return None, {"code": "invalid_value",
+                          "message": "只支持 {}".format(" / ".join(KV_OPTIONS))}
+        return value, None
+    lo, hi = tunable_limits(key, ctx_train, layers)
+    if not re.fullmatch(r"-?[0-9]+", value):
+        return None, {"code": "not_integer", "message": "请输入整数。"}
+    number = int(value)
+    if not lo <= number <= hi:
+        return None, {"code": "out_of_range",
+                      "message": "超出范围 {}-{}".format(lo, hi)}
+    return number, None
+
 
 def vram_estimate(entry, n_cpu_moe, ctx, kv_k="q8_0"):
     """See update_launchers.vram_estimate - one implementation, shared."""
@@ -1245,6 +1278,270 @@ def _eff(params, g, key, default=None):
     if v is None:
         v = (g or {}).get(key)
     return default if v is None else v
+
+
+def load_param_state():
+    try:
+        raw = OVERRIDES.read_bytes()
+    except FileNotFoundError:
+        return {"overrides": {}, "models": {}, "global": {}, "initialized": False,
+                "overridesSha256": ""}
+    overrides = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(overrides, dict):
+        raise ValueError("preset-overrides.json must contain an object")
+    models = overrides.get("models", {})
+    global_params = overrides.get("global", {})
+    if not isinstance(models, dict) or not isinstance(global_params, dict):
+        raise ValueError("models and global must be objects")
+    for rel, entry in models.items():
+        if not isinstance(rel, str) or not isinstance(entry, dict):
+            raise ValueError("each model must be an object with a directory name")
+        if not isinstance(entry.get("params", {}), dict):
+            raise ValueError("model params must be an object: {}".format(rel))
+        alias = entry.get("alias", [])
+        if not isinstance(alias, (str, list)) or (
+                isinstance(alias, list) and not all(isinstance(a, str) for a in alias)):
+            raise ValueError("model alias must be a string or list of strings: {}".format(rel))
+    return {"overrides": overrides, "models": models, "global": global_params,
+            "initialized": True, "overridesSha256": hashlib.sha256(raw).hexdigest()}
+
+
+def params_rows(state):
+    rows = []
+    for rel, entry in sorted(state["models"].items()):
+        params = entry.get("params") or {}
+        meta = {}
+        if U.DEFAULT_CHAT:
+            chat = Path(U.DEFAULT_CHAT).resolve()
+            model_dir = (chat / rel).resolve()
+            if not model_dir.is_relative_to(chat):
+                raise ValueError("model directory is outside CHAT_DIR: {}".format(rel))
+            meta = _gguf_meta(rel)
+        ctx_train = int(meta.get("ctx_train") or 0)
+        layers = int(meta.get("layers") or 0)
+        tunables = []
+        for key, label, kind in TUNABLE:
+            lo, hi = tunable_limits(key, ctx_train, layers)
+            tunables.append({
+                "key": key, "label": label, "kind": kind,
+                "value": params.get(key), "override": key in params,
+                "effective": _eff(params, state["global"], key),
+                "limits": None if kind == "kv" else {"min": lo, "max": hi},
+                "kvOptions": KV_OPTIONS if kind == "kv" else None,
+            })
+        alias = entry.get("alias") or []
+        if isinstance(alias, str):
+            alias = [alias]
+        rows.append({
+            "rel": rel, "id": str(entry.get("id") or rel),
+            "note": entry.get("note") or "", "alias": alias,
+            "params": params, "ctxTrain": ctx_train or None, "layers": layers or None,
+            "tunables": tunables, "vram": None,
+            "vramReason": "device calibration not verified",
+            "tps": None, "measured": [], "mtp": entry.get("mtp") or {}, "tags": [],
+        })
+    return rows
+
+
+def cmd_params_json():
+    try:
+        state = load_param_state()
+        payload = {
+            "ok": True, "command": "params-preview",
+            "initialized": state["initialized"], "global": state["global"],
+            "models": params_rows(state),
+        }
+    except (OSError, ValueError) as exc:
+        payload = {"ok": False, "error": {"code": "invalid_overrides", "message": str(exc)}}
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0 if payload["ok"] else 1
+
+
+def plan_param_change(state, rel_or_id, key, raw, unset=False, allow_unsafe=False):
+    rows = params_rows(state)
+    row = next((item for item in rows if item["rel"] == rel_or_id), None)
+    if row is None:
+        matches = [item for item in rows
+                   if item["id"] == rel_or_id or rel_or_id in item["alias"]]
+        if len(matches) > 1:
+            return None, {"code": "model_ambiguous",
+                          "message": "模型名称不唯一：{}".format(rel_or_id)}
+        row = matches[0] if matches else None
+    if row is None:
+        return None, {"code": "model_not_found",
+                      "message": "模型不存在：{}".format(rel_or_id)}
+    tunable = next((item for item in row["tunables"] if item["key"] == key), None)
+    if tunable is None:
+        return None, {"code": "key_unknown",
+                      "message": "不可调的参数：{}".format(key)}
+    if unset:
+        if not tunable["override"]:
+            return None, {"code": "no_override",
+                          "message": "{} 本来就没有本地覆盖".format(key)}
+        new = None
+    else:
+        new, error = parse_tunable_value(
+            key, tunable["kind"], raw, row["ctxTrain"], row["layers"])
+        if error:
+            return None, error
+
+    id_change = None
+    if key == "ctx-size" and new is not None:
+        id_new = retag_ctx(row["id"], new)
+        if id_new and id_new != row["id"]:
+            id_change = {"old": row["id"], "new": id_new, "aliasAdd": row["id"]}
+    warnings = ["显存和主机内存需求尚未按当前设备验证，修改后请实测。"]
+    if key == "batch-size":
+        warnings.append("batch-size 的显存影响未标定，改完请实测确认余量。")
+    return {
+        "ok": True, "rel": row["rel"], "id": row["id"], "key": key,
+        "label": tunable["label"], "kind": tunable["kind"],
+        "old": tunable["value"], "effectiveOld": tunable["effective"],
+        "new": new, "unset": bool(unset),
+        "effective": state["global"].get(key) if unset else new,
+        "changed": tunable["override"] if unset
+                   else not tunable["override"] or new != tunable["value"],
+        "limits": tunable["limits"], "kvOptions": tunable["kvOptions"],
+        "vram": None, "idChange": id_change, "warnings": warnings,
+        "unsafe": bool(allow_unsafe), "overridesSha256": state["overridesSha256"],
+    }, None
+
+
+def emit_param_payload(payload, want_json):
+    if want_json:
+        print(json.dumps(payload, ensure_ascii=False))
+    elif payload["ok"]:
+        print("{}: {} -> {}".format(payload["key"], payload["effectiveOld"],
+                                     payload["effective"]))
+        for warning in payload["warnings"]:
+            print("  [!] " + warning)
+    else:
+        print("  [X] {}".format(payload["error"]["message"]))
+
+
+def cmd_param_plan(rel, key, raw, unset=False, want_json=False, allow_unsafe=False):
+    command = "param-plan-unset" if unset else "param-plan"
+    try:
+        plan, error = plan_param_change(load_param_state(), rel, key, raw,
+                                        unset=unset, allow_unsafe=allow_unsafe)
+    except (OSError, ValueError) as exc:
+        plan, error = None, {"code": "invalid_overrides", "message": str(exc)}
+    payload = ({"command": command, "wrote": False, **plan} if plan else
+               {"ok": False, "command": command, "error": error})
+    emit_param_payload(payload, want_json)
+    return 0 if plan else 1
+
+
+def cmd_param_write(rel, key, raw, unset=False, want_json=False, yes=False,
+                    allow_unsafe=False, expected_sha=None):
+    command = "param-unset" if unset else "param-set"
+    if not yes:
+        payload = {"ok": False, "command": command,
+                   "error": {"code": "confirm_required", "message": "写入需要 --yes"}}
+        emit_param_payload(payload, want_json)
+        return 1
+    try:
+        state = load_param_state()
+        if expected_sha is not None and expected_sha != state["overridesSha256"]:
+            raise U.OverridesChangedError("preset-overrides.json changed since planning")
+        plan, error = plan_param_change(state, rel, key, raw, unset=unset,
+                                        allow_unsafe=allow_unsafe)
+        if error:
+            emit_param_payload({"ok": False, "command": command, "error": error}, want_json)
+            return 1
+        entry = state["models"][plan["rel"]]
+        params = entry.setdefault("params", {})
+        if unset:
+            params.pop(key)
+        else:
+            params[key] = plan["new"]
+        if plan["idChange"]:
+            entry["id"] = plan["idChange"]["new"]
+            aliases = entry.get("alias", [])
+            if isinstance(aliases, str):
+                aliases = [aliases]
+            if plan["idChange"]["aliasAdd"] not in aliases:
+                aliases.append(plan["idChange"]["aliasAdd"])
+            entry["alias"] = aliases
+        written_sha = hashlib.sha256(U.serialize_overrides(state["overrides"])).hexdigest()
+        backup = U.save_overrides(state["overrides"],
+                                  expected_sha=state["overridesSha256"])
+        payload = {"command": command, "wrote": True, **plan,
+                   "backup": str(backup) if backup else None,
+                   "backupName": backup.name if backup else None,
+                   "overridesPath": str(OVERRIDES),
+                   "overridesSha256": written_sha}
+    except U.OverridesChangedError as exc:
+        payload = {"ok": False, "command": command,
+                   "error": {"code": "file_changed", "message": str(exc)}}
+    except (OSError, ValueError) as exc:
+        payload = {"ok": False, "command": command,
+                   "error": {"code": "write_failed", "message": str(exc)}}
+    emit_param_payload(payload, want_json)
+    return 0 if payload["ok"] else 1
+
+
+def cmd_param_restore(backup_name, expected_sha, backup_sha, want_json=False, yes=False):
+    payload = {"ok": False, "command": "param-restore"}
+    if not yes:
+        payload["error"] = {"code": "confirm_required", "message": "回滚需要 --yes"}
+    elif not re.fullmatch(r"preset-overrides\.json\.bak-\d{8}-\d{6}(?:-\d+)?", backup_name):
+        payload["error"] = {"code": "bad_backup_path", "message": "备份文件名无效"}
+    elif not all(re.fullmatch(r"[a-f0-9]{64}", digest or "")
+                 for digest in (expected_sha, backup_sha)):
+        payload["error"] = {"code": "bad_request", "message": "回滚需要写后和备份的 SHA-256"}
+    else:
+        try:
+            with U.overrides_lock():
+                source = U.BACKUP / backup_name
+                if source.is_symlink() or not source.is_file():
+                    raise ValueError("备份不是普通文件")
+                source_stat = source.stat()
+                original = source.read_bytes()
+                if hashlib.sha256(original).hexdigest() != backup_sha:
+                    payload["error"] = {"code": "backup_changed", "message": "备份内容已变化，拒绝回滚"}
+                else:
+                    def verify_current():
+                        try:
+                            current = hashlib.sha256(OVERRIDES.read_bytes()).hexdigest()
+                        except FileNotFoundError:
+                            current = ""
+                        if current != expected_sha:
+                            raise U.OverridesChangedError("参数文件在写入后被修改，拒绝覆盖")
+
+                    verify_current()
+                    forensic = U.backup_file(OVERRIDES)
+                    if hashlib.sha256(forensic.read_bytes()).hexdigest() != expected_sha:
+                        raise U.OverridesChangedError("参数文件在备份期间被修改，拒绝覆盖")
+                    temp_path = None
+                    try:
+                        with tempfile.NamedTemporaryFile(
+                                mode="wb", prefix=".preset-overrides-restore-", suffix=".tmp",
+                                dir=str(BASE), delete=False) as temp:
+                            temp_path = Path(temp.name)
+                            temp.write(original)
+                            temp.flush()
+                            os.fsync(temp.fileno())
+                        os.utime(temp_path, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
+                        verify_current()
+                        os.replace(temp_path, OVERRIDES)
+                    finally:
+                        if temp_path is not None:
+                            temp_path.unlink(missing_ok=True)
+                    payload = {"ok": True, "command": "param-restore",
+                               "backupName": backup_name, "forensicName": forensic.name,
+                               "restoredMtimeMs": source_stat.st_mtime_ns / 1_000_000}
+        except U.OverridesChangedError as exc:
+            payload["error"] = {"code": "file_changed", "message": str(exc)}
+        except (OSError, ValueError) as exc:
+            payload["error"] = {"code": "restore_failed", "message": str(exc)}
+    if want_json:
+        print(json.dumps(payload, ensure_ascii=False))
+    elif payload["ok"]:
+        print("已恢复参数备份：{}".format(backup_name))
+    else:
+        print("  [X] {}".format(payload["error"]["message"]))
+    return 0 if payload["ok"] else 1
 
 
 def act_tune_params(state=None, preview_only=False):
@@ -1384,37 +1681,28 @@ def _edit_one_param(state, rel, g, key, label, kind, meta, p):
     cur_s = "未设置" if cur is None else str(cur)
 
     if kind == "kv":
-        opts = ["q8_0", "q4_0", "f16"]
+        opts = KV_OPTIONS
         print()
         print("  {} 可选：{}".format(key, " / ".join(opts)))
         print("    q8_0 = 默认，质量最好；q4_0 ≈ 一半显存，长上下文才需要")
         v = ask("  新值 [当前 {}] : ".format(cur)).strip()
-        if not v:
-            return
-        if v not in opts:
-            print("  [X] 只支持 {}".format(" / ".join(opts))); return
-        new = v
     else:
-        lo, hi, hint = 1, 1 << 20, ""
+        lo, hi = tunable_limits(key, ctx_train, layers)
+        hint = ""
         if key == "ctx-size":
-            lo = 4096
-            hi = ctx_train or 262144
             hint = "模型上限 {}".format(hi)
         elif key == "n-cpu-moe":
-            lo, hi = 0, layers or 99
             hint = "0-{}（越大越省显存、越慢）".format(hi)
         elif key == "batch-size":
-            lo, hi, hint = 32, 4096, "越小越省显存，512 是常用值"
+            hint = "越小越省显存，512 是常用值"
         print()
         print("  {}  当前 {}   {}".format(key, cur_s, hint))
         v = ask("  新值 : ").strip()
-        if not v:
-            return
-        if not v.lstrip("-").isdigit():
-            print("  [X] 请输入整数。"); return
-        new = int(v)
-        if not (lo <= new <= hi):
-            print("  [X] 超出范围 {}-{}".format(lo, hi)); return
+    if not v:
+        return
+    new, error = parse_tunable_value(key, kind, v, ctx_train, layers)
+    if error:
+        print("  [X] {}".format(error["message"])); return
 
     # ---- pre-check against the guard rails -------------------------------
     kw = {}
@@ -1621,8 +1909,48 @@ def main(argv=None):
                         help="参数速调：直接进入可交互的模型参数编辑器")
         ap.add_argument("--params-preview", action="store_true",
                         help="只打印参数速调表（含显存预估）后退出，不修改任何文件")
+        ap.add_argument("--json", action="store_true",
+                        help="配合 --params-preview / --param-plan 输出机器可读结果")
+        pg = ap.add_mutually_exclusive_group()
+        pg.add_argument("--param-plan", nargs=3, metavar=("DIR", "KEY", "VALUE"),
+                        help="只校验一项参数改动，不写任何文件")
+        pg.add_argument("--param-plan-unset", nargs=2, metavar=("DIR", "KEY"),
+                        help="只校验清除一项本地覆盖，不写任何文件")
+        pg.add_argument("--param-set", nargs=3, metavar=("DIR", "KEY", "VALUE"),
+                        help="校验并写入一项参数（需 --yes，先备份）")
+        pg.add_argument("--param-unset", nargs=2, metavar=("DIR", "KEY"),
+                        help="清除一项本地覆盖（需 --yes，先备份）")
+        pg.add_argument("--param-restore", metavar="BACKUP",
+                        help="按写后哈希安全恢复参数备份（需 --yes）")
+        ap.add_argument("--yes", action="store_true", help="确认参数写入")
+        ap.add_argument("--expected-sha", metavar="SHA256",
+                        help="写入前核对预检时的文件哈希")
+        ap.add_argument("--backup-sha", metavar="SHA256",
+                        help="恢复前核对备份文件的哈希")
+        ap.add_argument("--allow-unsafe", action="store_true",
+                        help="兼容保留；参数更改仍需按当前设备验证")
         args = ap.parse_args(argv)
+        if args.param_plan:
+            return cmd_param_plan(*args.param_plan, want_json=args.json,
+                                  allow_unsafe=args.allow_unsafe)
+        if args.param_plan_unset:
+            return cmd_param_plan(*args.param_plan_unset, raw="", unset=True,
+                                  want_json=args.json, allow_unsafe=args.allow_unsafe)
+        if args.param_set:
+            return cmd_param_write(*args.param_set, want_json=args.json, yes=args.yes,
+                                   allow_unsafe=args.allow_unsafe,
+                                   expected_sha=args.expected_sha)
+        if args.param_unset:
+            return cmd_param_write(*args.param_unset, raw="", unset=True,
+                                   want_json=args.json, yes=args.yes,
+                                   allow_unsafe=args.allow_unsafe,
+                                   expected_sha=args.expected_sha)
+        if args.param_restore:
+            return cmd_param_restore(args.param_restore, args.expected_sha, args.backup_sha,
+                                     want_json=args.json, yes=args.yes)
         if args.params_preview:
+            if args.json:
+                return cmd_params_json()
             act_tune_params(preview_only=True)
             return 0
         if args.params:
