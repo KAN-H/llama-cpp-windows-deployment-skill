@@ -1,0 +1,9 @@
+- insert:
+    - id: local-llm-shim
+      name: '@kan-h/dsh-local-llm-shim'
+      config:
+        upstreamBaseURL: http://127.0.0.1:8082/v1
+        apiKeyEnv: LOCAL_LLM_8082_API_KEY
+        host: 127.0.0.1
+        port: 8090
+        policy: stick

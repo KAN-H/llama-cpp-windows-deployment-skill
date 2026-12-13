@@ -9,6 +9,7 @@
   },
   "scripts": {
     "check": "node tools/check-workspace.mjs",
+    "smoke": "node tools/cleanroom-smoke.mjs",
     "test": "node tools/check-workspace.mjs && pnpm -r test"
   },
   "license": "Apache-2.0"

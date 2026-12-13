@@ -46,11 +46,14 @@ export function createJobStore(options) {
 
   function read(id) {
     assertId(id);
+    let text;
     try {
-      return JSON.parse(fs.readFileSync(fileOf(id), 'utf8'));
-    } catch {
-      return null;
+      text = fs.readFileSync(fileOf(id), 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
     }
+    return JSON.parse(text);
   }
 
   function write(job) {
@@ -60,12 +63,7 @@ export function createJobStore(options) {
   }
 
   function list() {
-    let names = [];
-    try {
-      names = fs.readdirSync(dir).filter((name) => name.endsWith('.json') && !name.endsWith('.tmp'));
-    } catch {
-      return [];
-    }
+    const names = fs.readdirSync(dir).filter((name) => name.endsWith('.json') && !name.endsWith('.tmp'));
     const jobs = [];
     for (const name of names) {
       const job = read(name.slice(0, -'.json'.length));

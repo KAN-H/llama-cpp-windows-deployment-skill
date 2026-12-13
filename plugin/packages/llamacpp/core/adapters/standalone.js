@@ -18,11 +18,14 @@ import { isStaticPath, readStatic } from './static.js';
 
 /**
  * @param {object} core result of createCore()
- * @param {{ token?: string }} [options]
+ * @param {{ token: string }} options
  * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => Promise<void>}
  */
 export function createRequestListener(core, options = {}) {
-  const token = String(options.token || '');
+  const token = options.token;
+  if (typeof token !== 'string' || !token.trim()) {
+    throw new Error('standalone token is required');
+  }
   const byPath = new Map(ROUTE_SPECS.map((spec) => [spec.path, spec]));
 
   return async function listener(req, res) {
@@ -59,11 +62,15 @@ export function createRequestListener(core, options = {}) {
 /**
  * Start a loopback server.
  *
- * @param {{ core: object, token?: string, host?: string, port?: number }} options
+ * @param {{ core: object, token: string, host?: string, port?: number }} options
  * @returns {Promise<{ base: string, url: string, server: import('node:http').Server, close: () => Promise<void> }>}
  */
 export async function startStandalone(options) {
-  const { core, token = '', host = '127.0.0.1', port = 0 } = options;
+  const { core, token, host: requestedHost = '127.0.0.1', port = 0 } = options;
+  const host = requestedHost === 'localhost' ? '127.0.0.1' : requestedHost;
+  if (host !== '127.0.0.1' && host !== '::1') {
+    throw new Error('standalone host must be a loopback address');
+  }
   const server = http.createServer(createRequestListener(core, { token }));
   server.keepAliveTimeout = 5000;
 
@@ -76,10 +83,10 @@ export async function startStandalone(options) {
   });
 
   const address = server.address();
-  const base = `http://${host}:${address.port}`;
+  const base = `http://${host === '::1' ? '[::1]' : host}:${address.port}`;
   return {
     base,
-    url: token ? `${base}/?token=${encodeURIComponent(token)}` : base,
+    url: `${base}/?token=${encodeURIComponent(token)}`,
     server,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };

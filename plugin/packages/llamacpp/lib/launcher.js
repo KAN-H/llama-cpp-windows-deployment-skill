@@ -94,6 +94,17 @@ export const WRITE_ACTIONS = {
   apply: { args: ['--fix-moe', '--yes'], kind: 'apply', title: '应用更新（--yes）', note: '正式写入启动器与 models-config.ini' },
 };
 
+export function incompatibleLauncherOption(result, options) {
+  if (result.exitCode !== 2 || result.timedOut || result.truncated) return null;
+  const match = String(result.text || '').match(/(?:^|\n)[^\n]*error:\s*unrecognized arguments:\s*([^\n]*)/i);
+  if (!match) return null;
+  const rejected = new Set(match[1].trim().split(/\s+/));
+  const option = options.find((value) => rejected.has(value));
+  return option
+    ? { code: 'launcher_contract_old', error: `启动器版本过旧或不兼容：不支持 ${option}。请安装支持结构化参数接口的启动器载荷。` }
+    : null;
+}
+
 /** 单次命令输出缓冲上限（字符），防止异常输出把内存吃满。 */
 const HARD_OUTPUT_CAP = 4 * 1024 * 1024;
 
@@ -208,17 +219,21 @@ export function runHubCommand(options) {
     let settled = false;
 
     const cap = Math.min(HARD_OUTPUT_CAP, Math.max(4000, Math.trunc(maxOutputChars) * 8));
+    const env = childEnv({
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONUTF8: '1',
+    });
+    for (const key of Object.keys(env)) {
+      if (['launcher_dir', 'chat_dir'].includes(key.toLowerCase())) delete env[key];
+    }
+    env.LAUNCHER_DIR = path.join(root, 'launcher');
 
     let child;
     try {
       child = spawn(python.path, [entry, ...args], {
         cwd: root,
         windowsHide: true,
-        env: childEnv({
-          // 显式 utf-8：脚本对 stdout 做了 reconfigure(errors="replace")，编码由这里定。
-          PYTHONIOENCODING: 'utf-8',
-          PYTHONUTF8: '1',
-        }),
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (error) {

@@ -1,0 +1,7 @@
+- insert:
+    - id: local-llm-shim
+      name: '@kan-h/dsh-local-llm-shim'
+      config: {}
+    - id: llamacpp
+      name: '@kan-h/dsh-llamacpp'
+      config: {}

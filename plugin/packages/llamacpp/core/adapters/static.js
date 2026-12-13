@@ -2,15 +2,14 @@
  * Static assets for the host-less shell.
  *
  * A closed whitelist, not a directory server: five fixed URLs, no traversal,
- * no directory listing. The panel bundle is generated once at start-up by
- * `clients/panel/build.mjs` so the browser and the DSH host always render the
- * same source.
+ * no directory listing. The panel bundle is derived in memory from the same
+ * source as the DSH panel, without writing into the installed package.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildStandalone } from '../../clients/panel/build.mjs';
+import { renderStandalone } from '../../clients/panel/build.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PANEL_DIR = path.resolve(HERE, '..', '..', 'clients', 'panel');
@@ -25,20 +24,18 @@ function files() {
   return {
     '/': path.join(PANEL_DIR, 'panel.html'),
     '/index.html': path.join(PANEL_DIR, 'panel.html'),
-    '/panel.js': standaloneBundle(),
+    '/panel.js': path.join(PANEL_DIR, '..', '..', 'client.js'),
     '/vendor/react.js': path.join(PANEL_DIR, 'vendor', 'react.production.min.js'),
     '/vendor/react-dom.js': path.join(PANEL_DIR, 'vendor', 'react-dom.production.min.js'),
   };
 }
 
 /**
- * The derived bundle is built once per process. Rebuilding per request would
- * rewrite a ~190 KB file on every page load and let two concurrent responses
- * race on the same path.
+ * Cache the derived bundle once per process.
  */
-let cachedStandalone = '';
+let cachedStandalone;
 function standaloneBundle() {
-  if (!cachedStandalone) cachedStandalone = buildStandalone().file;
+  if (!cachedStandalone) cachedStandalone = Buffer.from(renderStandalone(), 'utf8');
   return cachedStandalone;
 }
 
@@ -53,9 +50,10 @@ export function readStatic(pathname) {
   if (!file) return null;
   let body;
   try {
-    body = fs.readFileSync(file);
-  } catch {
-    return { status: 500, contentType: 'text/plain; charset=utf-8', body: Buffer.from('asset missing') };
+    body = pathname === '/panel.js' ? standaloneBundle() : fs.readFileSync(file);
+  } catch (error) {
+    console.error(`[llamacpp] failed to load ${pathname}: ${String(error?.message ?? error)}`);
+    return { status: 500, contentType: 'text/plain; charset=utf-8', body: Buffer.from('asset unavailable; see server log') };
   }
   return {
     status: 200,

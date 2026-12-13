@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { apply, inject, name } from '../../index.js';
 import { ROUTE_SPECS } from '../routes/registry.js';
 
@@ -81,9 +84,11 @@ test('without a web server the plugin still applies and exposes only tools', () 
   assert.equal(tools.size, 6);
 });
 
-test('update tool previews and refuses to write when the switch is off', async () => {
+test('update tool previews and refuses to write when the switch is off', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'llamacpp-empty-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const { ctx, tools } = fakeCtx();
-  apply(ctx, { allowLauncherWrites: false });
+  apply(ctx, { launcherRoot: root, allowLauncherWrites: false });
   const update = tools.get('llamacpp_update');
 
   const preview = await update.execute({});
@@ -95,14 +100,15 @@ test('update tool previews and refuses to write when the switch is off', async (
   assert.equal(write.code, 'action_disabled');
 });
 
-test('launch tool refuses when only the tool-side switch is on but the target is retired', async () => {
+test('launch tool refuses when only the tool-side switch is on but the target is retired', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'llamacpp-empty-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const { ctx, tools } = fakeCtx();
-  apply(ctx, { allowLaunch: true });
+  apply(ctx, { launcherRoot: root, allowLaunch: true });
   const launch = tools.get('llamacpp_launch');
   const result = await launch.execute({ target: 'router' });
-  // launcherRoot is unset: no window may be opened, and the failure is readable.
   assert.equal(result.ok, false);
-  assert.match(String(result.error), /launcherRoot|root/i);
+  assert.match(String(result.error), /missing/i);
 });
 
 test('a missing web server or credentials service does not throw on apply', () => {

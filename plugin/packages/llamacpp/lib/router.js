@@ -199,6 +199,23 @@ function failure(error, extra = {}) {
   return { ok: false, error: String(error), ...extra };
 }
 
+function redactRouterResult(value, key, maskKeys = false) {
+  const cleaned = redactDeep(value);
+  if (typeof key !== 'string' || !key) return cleaned;
+  const hideKey = (item) => {
+    if (typeof item === 'string') return item.split(key).join('[redacted]');
+    if (Array.isArray(item)) return item.map(hideKey);
+    if (item && typeof item === 'object') {
+      return Object.fromEntries(Object.entries(item).map(([name, child]) => [
+        maskKeys ? name.split(key).join('[redacted]') : name,
+        hideKey(child),
+      ]));
+    }
+    return item;
+  };
+  return hideKey(cleaned);
+}
+
 /**
  * GET /v1/models → 归一化列表。
  * @param {object} cfg 规范化配置
@@ -208,14 +225,14 @@ function failure(error, extra = {}) {
 export async function listRouterModels(cfg, key, keySource) {
   const response = await requestJson(cfg.routerBase, 'GET', '/v1/models', { key, timeoutMs: LIST_TIMEOUT_MS });
   if (!response.ok) {
-    return redactDeep(failure(response.error || '读不到 router 模型列表', {
+    return redactRouterResult(failure(response.error || '读不到 router 模型列表', {
       code: response.status === 401 ? 'auth_failed' : 'router_unreachable',
       status: response.status,
       upstreamMessage: response.upstreamMessage ?? null,
       hint: response.status === 401
         ? 'router 开了 --api-key：插件需要从 credentials 服务或 routerApiKeyEnv 拿到 key（不会展示它的值）。'
         : '确认 8082 的 models-config.bat 正在运行。',
-    }));
+    }), key);
   }
   const list = Array.isArray(response.json?.data) ? response.json.data
     : Array.isArray(response.json?.models) ? response.json.models
@@ -227,7 +244,7 @@ export async function listRouterModels(cfg, key, keySource) {
   // 这是面板与工具判断「有没有模型可用」的唯一正确口径 —— 别只看 loadedId。
   const activeModel = loadedModel || sleepingModel || null;
   const activeState = loadedModel ? 'loaded' : sleepingModel ? 'sleeping' : null;
-  return redactDeep({
+  return redactRouterResult({
     ok: true,
     generatedAt: new Date().toISOString(),
     base: cfg.routerBase,
@@ -238,7 +255,7 @@ export async function listRouterModels(cfg, key, keySource) {
     activeState,
     loadingId: (models.find((item) => item.loading) || {}).id || null,
     models,
-  });
+  }, key);
 }
 
 /**
@@ -258,7 +275,7 @@ export async function loadRouterModel(cfg, key, model) {
   const response = await requestJson(cfg.routerBase, 'POST', '/models/load', { key, body: { model: id }, timeoutMs: ACTION_TIMEOUT_MS });
   if (!response.ok) {
     if (isAlreadyRunning(response)) {
-      return redactDeep({
+      return redactRouterResult({
         ok: true,
         model: id,
         alreadyRunning: true,
@@ -266,18 +283,18 @@ export async function loadRouterModel(cfg, key, model) {
         accepted: false,
         hint: '模型已经驻留（可能在睡眠中），不需要再加载。睡眠中的模型会在下一条真实请求到达时自动唤醒（首字约 +24 s）。',
         upstreamMessage: response.upstreamMessage,
-      });
+      }, key);
     }
-    return redactDeep(classifyFailure(response, { model: id }));
+    return redactRouterResult(classifyFailure(response, { model: id }), key);
   }
   const success = response.json?.success !== false;
-  return redactDeep({
+  return redactRouterResult({
     ok: success,
     model: id,
     accepted: true,
     hint: success ? '已提交加载（异步）：router 会先卸载旧模型（--models-max 1），随后 loading → loaded。' : 'router 拒绝加载。',
-    raw: response.json ?? null,
-  });
+    raw: redactRouterResult(response.json ?? null, key, true),
+  }, key);
 }
 
 /**
@@ -293,15 +310,15 @@ export async function unloadRouterModel(cfg, key, model) {
   const response = await requestJson(cfg.routerBase, 'POST', '/models/unload', { key, body: { model: id }, timeoutMs: ACTION_TIMEOUT_MS });
   if (!response.ok) {
     if (isNotRunning(response)) {
-      return redactDeep({
+      return redactRouterResult({
         ok: true, model: id, alreadyUnloaded: true,
         hint: '这个模型本来就没有在跑（未加载或已卸载）。',
         upstreamMessage: response.upstreamMessage,
-      });
+      }, key);
     }
-    return redactDeep(classifyFailure(response, { model: id }));
+    return redactRouterResult(classifyFailure(response, { model: id }), key);
   }
-  return redactDeep({ ok: response.json?.success !== false, model: id, hint: '已卸载：端口 8082 仍在，只是没有 loaded 模型。' });
+  return redactRouterResult({ ok: response.json?.success !== false, model: id, hint: '已卸载：端口 8082 仍在，只是没有 loaded 模型。' }, key);
 }
 
 /**
@@ -342,7 +359,7 @@ export async function wakeRouterModel(cfg, key, model) {
   const elapsedMs = Date.now() - started;
   if (!response.ok) {
     const classified = classifyFailure(response, { model: id });
-    return redactDeep({ ...classified, elapsedMs });
+    return redactRouterResult({ ...classified, elapsedMs }, key);
   }
   // 只取 usage 的数字，不碰任何正文。
   const usage = response.json?.usage && typeof response.json.usage === 'object'
@@ -351,14 +368,14 @@ export async function wakeRouterModel(cfg, key, model) {
       completionTokens: Number(response.json.usage.completion_tokens) || 0,
     }
     : null;
-  return redactDeep({
+  return redactRouterResult({
     ok: true,
     model: id,
     elapsedMs,
     woke: true,
     usage,
     hint: `已发送唤醒请求（耗时 ${Math.round(elapsedMs / 100) / 10} s）：模型现在应当已从 sleeping 转为 loaded。`,
-  });
+  }, key);
 }
 
 /** router 健康快查（不需要 key）。 */

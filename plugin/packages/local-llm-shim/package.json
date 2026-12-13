@@ -4,6 +4,11 @@
   "description": "Exposes the local llama.cpp router as one stable OpenAI-compatible endpoint so a client can keep a single static model id while the loaded model changes underneath.",
   "type": "module",
   "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
   "files": [
     "index.js",
     "cordis.patch.yml",

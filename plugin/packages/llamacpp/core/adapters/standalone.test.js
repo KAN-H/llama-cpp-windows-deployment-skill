@@ -1,19 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+import { renderStandalone } from '../../clients/panel/build.mjs';
 import { createCore } from '../core.js';
-import { startStandalone } from './standalone.js';
+import { createRequestListener, startStandalone } from './standalone.js';
 
 const TOKEN = 'test-token-abc';
 
 function makeCore(overrides = {}) {
   return createCore({
-    config: { launcherRoot: '', allowLaunch: false, allowLauncherWrites: false },
+    config: { launcherRoot: '', allowLaunch: false, allowLauncherWrites: false, routerApiKey: 'fixture-key' },
     services: {
+      resolveLauncherRoot: () => ({ root: '', rootExists: false, source: 'unset' }),
+      targetAvailable: () => false,
+      readFreshness: () => ({ ok: true, stale: false }),
       probe: async () => ({ generatedAt: 'T', ports: [], warnings: [] }),
       readInventory: async () => ({ ok: true, models: 0 }),
       readIni: async () => ({ ok: false, error: 'missing' }),
       readDoc: async (cfg, name) => (name === 'MODELS.md' ? { ok: true, name } : { ok: false, error: 'not found' }),
+      readLaunchMenus: async () => ({ ok: true, targets: [] }),
+      readRouterKnobs: async () => ({ ok: true, knobs: [] }),
+      planRouterKnob: async () => ({ ok: false, code: 'bad_request' }),
+      listPortOwners: async () => ({ ok: true, owners: [] }),
+      listRouterModels: async () => ({ ok: false, code: 'router_unreachable', error: 'fixture offline' }),
       runHubCommand: async (o) => ({
         ok: true, exitCode: 0, timedOut: false, elapsedMs: 1, text: `ran ${o.args.join(' ')}`,
         truncated: false, charCount: 4,
@@ -85,6 +100,102 @@ test('a missing or wrong token is 401', async () => {
   });
 });
 
+test('standalone listeners reject missing or blank tokens', () => {
+  for (const token of ['', ' ', null, undefined]) {
+    assert.throws(() => createRequestListener(makeCore(), { token }), /token/i);
+  }
+});
+
+test('standalone refuses non-loopback hosts before creating a socket', async () => {
+  const createServer = http.createServer;
+  http.createServer = () => { throw new Error('attempted to create a socket'); };
+  try {
+    await assert.rejects(
+      startStandalone({ core: makeCore(), token: TOKEN, host: '0.0.0.0' }),
+      /loopback/i,
+    );
+  } finally {
+    http.createServer = createServer;
+  }
+});
+
+test('localhost resolves to the IPv4 loopback address', async () => {
+  const server = await startStandalone({ core: makeCore(), token: TOKEN, host: 'localhost' });
+  try {
+    assert.equal(new URL(server.base).hostname, '127.0.0.1');
+    assert.equal((await request(server.base, 'GET', '/api/dsh-llamacpp/status', { headers: authed })).status, 200);
+  } finally {
+    await server.close();
+  }
+});
+
+test('IPv6 loopback produces a usable URL', async (t) => {
+  let server;
+  try {
+    server = await startStandalone({ core: makeCore(), token: TOKEN, host: '::1' });
+  } catch (error) {
+    if (error.code !== 'EAFNOSUPPORT' && error.code !== 'EADDRNOTAVAIL') throw error;
+    t.skip(`IPv6 loopback unavailable: ${error.code}`);
+    return;
+  }
+  try {
+    assert.equal(new URL(server.base).hostname, '[::1]');
+    const response = await fetch(`${server.base}/api/dsh-llamacpp/status`, { headers: authed });
+    assert.equal(response.status, 200);
+  } finally {
+    await server.close();
+  }
+});
+
+test('the panel sends its token only to same-origin API requests and preserves headers', async () => {
+  const calls = [];
+  const storage = new Map();
+  const window = {
+    location: new URL(`http://127.0.0.1:1234/?token=${TOKEN}`),
+    sessionStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    history: {
+      replaceState: (_state, _title, url) => { window.location = new URL(url, window.location); },
+    },
+    fetch: async (input, init) => { calls.push({ input, init }); },
+  };
+  const bundle = renderStandalone();
+  const end = bundle.indexOf('\n})();\n') + '\n})();\n'.length;
+  assert.ok(end > '\n})();\n'.length);
+  vm.runInNewContext(bundle.slice(0, end), { window, URL, URLSearchParams, Headers, Request });
+
+  await window.fetch('/api/dsh-llamacpp/status', { headers: new Headers({ 'x-existing': 'kept' }) });
+  let headers = new Headers(calls.at(-1).init.headers);
+  assert.equal(headers.get('x-existing'), 'kept');
+  assert.equal(headers.get('x-llamacpp-token'), TOKEN);
+
+  const apiRequest = new Request('http://127.0.0.1:1234/api/dsh-llamacpp/status', {
+    headers: { 'x-request': 'kept' },
+  });
+  await window.fetch(apiRequest);
+  headers = new Headers(calls.at(-1).init.headers);
+  assert.equal(headers.get('x-request'), 'kept');
+  assert.equal(headers.get('x-llamacpp-token'), TOKEN);
+
+  await window.fetch(apiRequest, { headers: { 'x-override': 'kept' } });
+  headers = new Headers(calls.at(-1).init.headers);
+  assert.equal(headers.get('x-request'), null);
+  assert.equal(headers.get('x-override'), 'kept');
+  assert.equal(headers.get('x-llamacpp-token'), TOKEN);
+
+  for (const url of [
+    'https://external.invalid/api/dsh-llamacpp/status',
+    'http://127.0.0.1:1235/api/dsh-llamacpp/status',
+    '/vendor/react.js',
+    '/api/dsh-llamacpp-other/status',
+  ]) {
+    await window.fetch(url);
+    assert.equal(new Headers(calls.at(-1).init?.headers).get('x-llamacpp-token'), null, url);
+  }
+});
+
 test('a cross-site origin is rejected before the handler runs', async () => {
   await withServer(makeCore(), async (server) => {
     const res = await request(server.base, 'GET', '/api/dsh-llamacpp/status', {
@@ -113,6 +224,24 @@ test('a read action runs through the CLI seam and returns 200', async () => {
     assert.equal(res.json.ok, true);
     assert.equal(res.json.result.ok, true);
     assert.match(res.json.result.text, /--diagnose/);
+  });
+});
+
+test('parameter view receives an actionable incompatible-launcher error', async () => {
+  const core = makeCore({
+    runHubCommand: async () => ({
+      ok: false, exitCode: 2, timedOut: false, elapsedMs: 1, truncated: false,
+      text: 'llama-hub: error: unrecognized arguments: --json\n',
+    }),
+  });
+  await withServer(core, async (server) => {
+    const res = await request(server.base, 'POST', '/api/dsh-llamacpp/run', {
+      headers: post,
+      body: { action: 'params-json' },
+    });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.code, 'launcher_contract_old');
+    assert.match(res.json.error, /启动器版本过旧或不兼容/);
   });
 });
 
@@ -246,4 +375,133 @@ test('repeated asset requests stay identical and do not race', async () => {
     assert.equal(b.status, 200);
     assert.equal(a.text, b.text, 'the derived bundle must not change between requests');
   });
+});
+
+test('the standalone panel does not write into its installed package', async () => {
+  const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'llamacpp-package-'));
+  const installed = path.join(temp, 'package');
+  try {
+    fs.cpSync(packageDir, installed, {
+      recursive: true,
+      filter: (source) => !path.relative(packageDir, source).split(path.sep).some((part) => (
+        part === 'node_modules' || part === 'dist'
+      )),
+    });
+    const adapter = await import(pathToFileURL(path.join(installed, 'core', 'adapters', 'standalone.js')).href);
+    const listener = adapter.createRequestListener({ handlers: {} }, { token: TOKEN });
+    const res = {
+      writeHead(status) { this.status = status; },
+      end(body) { this.body = body; },
+    };
+
+    await listener({ method: 'GET', url: '/panel.js', headers: {} }, res);
+
+    assert.equal(res.status, 200);
+    assert.match(res.body.toString(), /@kan-h\/dsh-llamacpp/);
+    assert.equal(fs.existsSync(path.join(installed, 'dist')), false);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('standalone startup leaves unrelated working-directory job data untouched', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'llamacpp-startup-'));
+  const entry = fileURLToPath(new URL('../../bin/serve.mjs', import.meta.url));
+  try {
+    for (const existing of [true, false]) {
+      const cwd = path.join(temp, existing ? 'existing' : 'empty');
+      const jobs = path.join(cwd, '.jobs');
+      const sentinel = '{"id":"unrelated","state":"running","createdAt":"2000-01-01"}\n';
+      fs.mkdirSync(cwd);
+      if (existing) {
+        fs.mkdirSync(jobs);
+        fs.writeFileSync(path.join(jobs, 'unrelated.json'), sentinel);
+      }
+
+      const child = spawn(process.execPath, [entry, '--no-open', '--port', '0'], {
+        cwd,
+        env: { ...process.env, LLAMACPP_ROOT: '', NODE_OPTIONS: '' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      const closed = new Promise((resolve) => child.once('close', resolve));
+      let timeout;
+      try {
+        let output = '';
+        let errors = '';
+        child.stderr.on('data', (chunk) => { errors += chunk.toString(); });
+        await new Promise((resolve, reject) => {
+          timeout = setTimeout(() => reject(new Error('standalone startup timed out')), 10000);
+          child.once('error', reject);
+          child.once('exit', (code) => reject(new Error(`standalone exited ${code}: ${errors}`)));
+          child.stdout.on('data', (chunk) => {
+            output += chunk.toString();
+            if (output.includes('llama.cpp panel (standalone):')) resolve();
+          });
+        });
+
+        if (existing) {
+          assert.equal(fs.readFileSync(path.join(jobs, 'unrelated.json'), 'utf8'), sentinel);
+          assert.deepEqual(fs.readdirSync(jobs), ['unrelated.json']);
+        } else {
+          assert.equal(fs.existsSync(jobs), false);
+        }
+      } finally {
+        clearTimeout(timeout);
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await closed;
+      }
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('standalone launcher writes require an explicit CLI opt-in', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'llamacpp-writes-'));
+  const entry = fileURLToPath(new URL('../../bin/serve.mjs', import.meta.url));
+  try {
+    for (const allowWrites of [false, true]) {
+      const args = [entry, '--no-open', '--port', '0', '--root', temp];
+      if (allowWrites) args.push('--allow-writes');
+      const child = spawn(process.execPath, args, {
+        cwd: temp,
+        env: { ...process.env, LLAMACPP_ROOT: '', NODE_OPTIONS: '' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      const closed = new Promise((resolve) => child.once('close', resolve));
+      let timeout;
+      try {
+        let output = '';
+        let errors = '';
+        child.stderr.on('data', (chunk) => { errors += chunk.toString(); });
+        const url = await new Promise((resolve, reject) => {
+          timeout = setTimeout(() => reject(new Error('standalone startup timed out')), 10000);
+          child.once('error', reject);
+          child.once('exit', (code) => reject(new Error(`standalone exited ${code}: ${errors}`)));
+          child.stdout.on('data', (chunk) => {
+            output += chunk.toString();
+            const match = output.match(/open: (http[^\s]+)/);
+            if (match) resolve(new URL(match[1]));
+          });
+        });
+        const headers = { 'x-llamacpp-token': url.searchParams.get('token') };
+        const status = await request(url.origin, 'GET', '/api/dsh-llamacpp/status', { headers });
+        assert.equal(status.json.status.capabilities.allowLauncherWrites, allowWrites);
+
+        const result = await request(url.origin, 'POST', '/api/dsh-llamacpp/param/apply', {
+          headers: { ...headers, 'x-dsh-llamacpp': '1' },
+          body: {},
+        });
+        if (allowWrites) assert.notEqual(result.json.code, 'write_disabled');
+        else assert.equal(result.json.code, 'write_disabled');
+      } finally {
+        clearTimeout(timeout);
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await closed;
+      }
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

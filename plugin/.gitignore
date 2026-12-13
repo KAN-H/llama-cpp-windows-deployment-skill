@@ -4,5 +4,6 @@ dist/
 local/
 .jobs/
 **/evidence/
+.dev-notes/reviews/
 *.log
 *.tmp

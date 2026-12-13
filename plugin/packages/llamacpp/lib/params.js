@@ -15,7 +15,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveLauncherRoot, runHubCommand } from './launcher.js';
+import { incompatibleLauncherOption, resolveLauncherRoot, runHubCommand } from './launcher.js';
 
 /** overrides 相对启动器根的位置（与 llama_hub.py 的 BASE / preset-overrides.json 一致）。 */
 const OVERRIDES_REL = path.join('launcher', 'preset-overrides.json');
@@ -76,13 +76,20 @@ async function runParamCommand(cfg, args) {
   if (result.error) {
     return { ok: false, data: null, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text, error: result.error };
   }
+  const contractError = incompatibleLauncherOption(result, [
+    '--param-plan', '--param-plan-unset', '--param-set', '--param-unset', '--param-restore',
+    '--json', '--allow-unsafe', '--backup-sha',
+  ]);
+  if (contractError) {
+    return { ok: false, data: null, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text, ...contractError };
+  }
   if (!data) {
     return {
       ok: false, data: null, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text,
       error: `启动器没有返回 JSON（exit ${result.exitCode}）：${String(result.text || '').split('\n')[0] || '无输出'}`,
     };
   }
-  return { ok: data.ok === true, data, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text };
+  return { ok: result.ok === true && data.ok === true, data, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text };
 }
 
 /**
@@ -110,7 +117,7 @@ export async function planParamChange(cfg, input) {
     return {
       ok: false,
       error: error?.message || run.error || '预检失败',
-      code: error?.code || 'command_failed',
+      code: error?.code || run.code || 'command_failed',
       hint: error?.hint || null,
       unsafe,
       data: run.data,
@@ -119,6 +126,9 @@ export async function planParamChange(cfg, input) {
     };
   }
   const sha = sha256File(overridesPathFor(cfg));
+  if (!sha || sha !== run.data.overridesSha256) {
+    return { ok: false, code: 'file_changed', error: '参数文件在预检期间发生变化：请重新预检' };
+  }
   const expiresAt = Date.now() + TOKEN_TTL_MS;
   const value = unset ? null : run.data.new;
   const token = tokenFor({ action: 'param', rel: run.data.rel, key: run.data.key, value, unset, unsafe, sha, expiresAt });
@@ -173,8 +183,8 @@ export async function applyParamChange(cfg, input) {
   }
 
   const args = unset
-    ? ['--param-unset', rel, key, '--json', '--yes']
-    : ['--param-set', rel, key, String(input?.value ?? ''), '--json', '--yes'];
+    ? ['--param-unset', rel, key, '--json', '--yes', '--expected-sha', sha]
+    : ['--param-set', rel, key, String(input?.value ?? ''), '--json', '--yes', '--expected-sha', sha];
   if (unsafe) args.push('--allow-unsafe');
   const run = await runParamCommand(cfg, args);
   if (!run.ok) {
@@ -182,20 +192,26 @@ export async function applyParamChange(cfg, input) {
     return {
       ok: false,
       error: error?.message || run.error || '写入失败',
-      code: error?.code || 'command_failed',
+      code: error?.code || run.code || 'command_failed',
       hint: error?.hint || null,
       data: run.data,
       elapsedMs: run.elapsedMs,
       exitCode: run.exitCode,
     };
   }
+  const backupName = run.data.backupName;
+  const backup = typeof backupName === 'string'
+    && path.basename(backupName) === backupName
+    && /^preset-overrides\.json\.bak-[\d-]+$/.test(backupName)
+    ? path.join(resolveLauncherRoot(cfg.launcherRoot).root, 'launcher', 'backup', backupName)
+    : run.data.backup || null;
   return {
     ok: true,
     plan: run.data,
     unsafe,
-    backup: run.data.backup || null,
-    overridesPath: run.data.overridesPath || overridesPathFor(cfg),
-    overridesSha256: run.data.overridesSha256 || sha256File(overridesPathFor(cfg)),
+    backup,
+    overridesPath: overridesPathFor(cfg),
+    overridesSha256: run.data.overridesSha256 || null,
     elapsedMs: run.elapsedMs,
     hint: '已写入 preset-overrides.json。要让 router / 启动器生效，还需点「应用更新（--yes）」重建。',
   };
@@ -206,31 +222,19 @@ export async function applyParamChange(cfg, input) {
 // 关键决定（用户拍板）：**重建失败 → 自动回滚 overrides，并红字提示"修改失败"**。
 // 这样"面板显示新值、Router 用旧值"的中间态最多存在几秒，而不是一直挂着。
 
-/** `20261206-163012` 形式的本地时间戳（备份文件名用）。 */
-function stampLocal() {
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
-    + `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-}
-
 /**
  * 用启动器自己在写入前留下的备份恢复 preset-overrides.json。
  *
- * 安全边界：只接受 `<launcherRoot>/launcher/backup/preset-overrides.json.bak-*`
- * —— 备份路径来自启动器 JSON 输出，但仍按"调用方传入的路径一律不可信"处理。
- * 恢复前把当前（失败）版本另存为 `…-rolledback`，便于事后追查；恢复后用
- * `utimesSync` 把 mtime 改回备份的 mtime，避免"内容一样却被判成待重建"。
+ * 由启动器在其跨进程锁内核对写后和备份哈希，再备份当前文件并原子恢复。
  *
  * @param {object} cfg
  * @param {string} backupPath 启动器返回的 backup
- * @returns {{ ok: boolean, code?: string, error?: string, restoredFrom?: string, forensic?: string, restoredMtimeMs?: number }}
+ * @param {string} expectedSha 本次写入的哈希
+ * @param {string} backupSha 写入前的哈希
  */
-export function restoreOverridesFromBackup(cfg, backupPath) {
+export async function restoreOverridesFromBackup(cfg, backupPath, expectedSha, backupSha) {
   const root = resolveLauncherRoot(cfg.launcherRoot).root;
   if (!root) return { ok: false, code: 'launcher_root_missing', error: `launcherRoot 不可用：${root || '(未配置)'}` };
-  const target = overridesPathFor(cfg);
-  if (!target) return { ok: false, code: 'launcher_root_missing', error: '解析不到 preset-overrides.json 路径' };
   const backupDir = path.resolve(root, 'launcher', 'backup');
   let source;
   try {
@@ -239,42 +243,33 @@ export function restoreOverridesFromBackup(cfg, backupPath) {
     return { ok: false, code: 'bad_backup_path', error: '备份路径非法' };
   }
   if (!source.toLowerCase().startsWith(backupDir.toLowerCase() + path.sep)
-    || !/^preset-overrides\.json\.bak-/.test(path.basename(source))) {
+    || path.dirname(source).toLowerCase() !== backupDir.toLowerCase()
+    || !/^preset-overrides\.json\.bak-\d{8}-\d{6}(?:-\d+)?$/.test(path.basename(source))) {
     return {
       ok: false, code: 'bad_backup_path',
       error: `拒绝从非启动器备份恢复：${source}`,
     };
   }
-  let stat;
-  try {
-    // lstat：不跟随符号链接。备份目录由启动器写，正常都是普通文件；
-    // 若有人在里面塞了指向别处的链接，这里直接拒绝（纵深防御，不是权限边界）。
-    stat = fs.lstatSync(source);
-    if (stat.isSymbolicLink()) {
-      return { ok: false, code: 'bad_backup_path', error: `拒绝跟随符号链接：${source}` };
-    }
-    if (!stat.isFile()) return { ok: false, code: 'backup_missing', error: `备份不是文件：${source}` };
-  } catch (error) {
-    return { ok: false, code: 'backup_missing', error: `备份不存在：${source}（${String(error?.code ?? error)}）` };
+  if (!/^[a-f0-9]{64}$/.test(expectedSha || '') || !/^[a-f0-9]{64}$/.test(backupSha || '')) {
+    return { ok: false, code: 'missing_hash', error: '缺少可靠的写后或备份哈希：拒绝自动回滚' };
   }
-  const forensic = `${target}.bak-${stampLocal()}-rolledback`;
-  const tmp = `${target}.tmp-restore-${process.pid}-${Date.now()}`;
-  try {
-    if (fs.existsSync(target)) fs.copyFileSync(target, forensic);
-    // 原子替换：先写同目录临时文件再 rename（与启动器写 ini 的做法一致）。
-    // 直接 copyFile 到 target 时，若进程在复制中途死掉，overrides 会变成半截 JSON。
-    fs.copyFileSync(source, tmp);
-    fs.renameSync(tmp, target);
-    fs.utimesSync(target, stat.atime, stat.mtime);
-  } catch (error) {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* 清理失败不掩盖主错误 */ }
-    return { ok: false, code: 'restore_failed', error: `恢复失败：${String(error?.message ?? error)}` };
-  }
+  const run = await runParamCommand(cfg, [
+    '--param-restore', path.basename(source), '--expected-sha', expectedSha,
+    '--backup-sha', backupSha, '--json', '--yes',
+  ]);
+  if (!run.ok) return {
+    ok: false,
+    code: run.data?.error?.code || run.code || 'restore_failed',
+    error: run.data?.error?.message || run.error || '启动器回滚失败',
+  };
+  const forensicName = run.data.forensicName;
   return {
     ok: true,
     restoredFrom: source,
-    forensic,
-    restoredMtimeMs: stat.mtimeMs,
+    forensic: typeof forensicName === 'string'
+      && /^preset-overrides\.json\.bak-\d{8}-\d{6}(?:-\d+)?$/.test(forensicName)
+      ? path.join(backupDir, forensicName) : null,
+    restoredMtimeMs: run.data.restoredMtimeMs,
   };
 }
 
@@ -298,13 +293,14 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
   }
   const written = await write(cfg, input);
   if (!written || written.ok !== true) return written;
-  if (!written.backup) {
+  if (!written.backup || !/^[a-f0-9]{64}$/.test(written.overridesSha256 || '')) {
     return {
       ...written,
-      ok: true,
+      ok: false,
+      code: 'rollback_unavailable',
       applied: false,
-      rebuild: { ok: false, skipped: true, reason: '启动器没有返回备份路径：无法在失败时回滚，已跳过重建' },
-      hint: '参数已写入，但没有备份路径可回滚，因此没有自动重建。请手动点「应用更新（--yes）」。',
+      rebuild: { ok: false, skipped: true, reason: '启动器没有返回可靠的备份路径或写后哈希，已跳过重建' },
+      hint: '参数可能已写入，但无法安全自动回滚。请核对文件与备份后手动重建。',
     };
   }
   // 重建执行器抛异常也必须走回滚：把它统一收成 {ok:false}，绝不能让它把
@@ -329,7 +325,7 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
     };
   }
   // —— 重建失败：回滚 overrides，再用原值重建一次把生成物带回一致 ——
-  const rollback = restore(cfg, written.backup);
+  const rollback = await restore(cfg, written.backup, written.overridesSha256, input?.confirm?.sha);
   const recovery = rollback.ok ? await callRebuild() : null;
   const rolledBack = rollback.ok === true;
   const verdict = rebuild.verdict || rebuild.error || (rebuild.timedOut ? '重建超时' : '重建失败');
@@ -337,7 +333,7 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
     return {
       ok: false,
       code: 'rebuild_failed_rollback_failed',
-      error: `修改失败，且回滚 preset-overrides.json 也失败：请用备份手动恢复（${written.backup}）`,
+      error: `修改失败，且无法安全自动回滚：${rollback.error || '未知原因'}（备份：${written.backup}）`,
       rollbackError: rollback.error || null,
       write: written,
       rebuild,
@@ -345,7 +341,7 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
       recovery,
       rolledBack: false,
       applied: false,
-      hint: '现在 overrides 里是新值、ini 还是旧值：先别加载模型，按提示手动恢复后再重建。',
+      hint: '为避免覆盖其他修改，未自动恢复；参数与生成物状态可能不一致，请检查后再重建。',
     };
   }
   if (recovery && recovery.ok === false) {

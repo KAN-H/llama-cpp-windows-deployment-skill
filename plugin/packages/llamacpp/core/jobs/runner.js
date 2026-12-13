@@ -33,10 +33,9 @@ export function createJobRunner({ store, handlers }) {
 
     const controller = new AbortController();
     active.set(job.id, controller);
-    store.transition(job.id, { state: 'running', startedAt: new Date().toISOString() });
-    store.appendLog(job.id, `started ${job.kind}`);
-
     try {
+      store.transition(job.id, { state: 'running', startedAt: new Date().toISOString() });
+      store.appendLog(job.id, `started ${job.kind}`);
       const result = await handler({
         input: job.input,
         signal: controller.signal,
@@ -71,8 +70,10 @@ export function createJobRunner({ store, handlers }) {
   function submit(kind, input = {}) {
     const job = store.create(kind, input);
     const prev = chains.get(kind) || Promise.resolve();
-    const run = prev.then(() => execute(job)).catch(() => {});
-    chains.set(kind, run);
+    const run = prev.then(() => execute(job));
+    chains.set(kind, run.catch(() => {
+      console.error(`[llamacpp jobs] ${job.id} could not be persisted; inspect the job error.`);
+    }));
     settled.set(job.id, run);
     return job;
   }

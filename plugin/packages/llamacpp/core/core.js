@@ -20,7 +20,7 @@ import { ROUTE_SPECS, actionStatus, paramStatus } from './routes/registry.js';
 import { BOUNDARIES, CAPABILITY_NOTES, FLAG_MAP, MENU_MAP } from '../lib/capabilities.js';
 import {
   LAUNCH_TARGETS, READ_ACTIONS, TARGET_META, WRITE_ACTIONS,
-  describeExit, launchLauncher, openWithShell, resolveLauncherRoot,
+  describeExit, incompatibleLauncherOption, launchLauncher, openWithShell, resolveLauncherRoot,
   runHubCommand, targetAvailable,
 } from '../lib/launcher.js';
 import { createLogger, tailLines } from '../lib/log.js';
@@ -210,7 +210,8 @@ export function createCore(options = {}) {
       timeoutMs: cfg.timeoutMs,
       maxOutputChars: outputBudget,
     });
-    const verdict = result.error ? result.error : describeExit(spec.kind, { ...result, timeoutMs: cfg.timeoutMs });
+    const contractError = action === 'params-json' ? incompatibleLauncherOption(result, spec.args) : null;
+    const verdict = contractError?.error || result.error || describeExit(spec.kind, { ...result, timeoutMs: cfg.timeoutMs });
     log(`action=${action} exit=${result.exitCode} timedOut=${result.timedOut} ms=${result.elapsedMs}`);
     const data = spec.json ? parseJsonOutput(result.text) : undefined;
     return {
@@ -222,6 +223,7 @@ export function createCore(options = {}) {
       timedOut: result.timedOut,
       elapsedMs: result.elapsedMs,
       verdict,
+      ...contractError,
       truncated: result.truncated,
       charCount: result.charCount,
       python: result.command?.python,
@@ -327,7 +329,19 @@ export function createCore(options = {}) {
       const action = String(payload.action ?? '');
       const state = actionState(action);
       if (!state.ok) return { ok: false, action, code: 'action_disabled', error: state.reason };
-      if (READ_ACTIONS[action]) return { ok: true, result: await runReadAction(action) };
+      if (READ_ACTIONS[action]) {
+        const result = await runReadAction(action);
+        if (result.code === 'launcher_contract_old') return { ok: false, action, code: result.code, error: result.error, result };
+        if (action === 'params-json' && result.data && (!result.ok || result.data.ok !== true)) {
+          return {
+            ok: false, action,
+            code: result.data.error?.code || 'command_failed',
+            error: result.data.error?.message || result.verdict,
+            result,
+          };
+        }
+        return { ok: true, result };
+      }
       if (WRITE_ACTIONS[action]) return { ok: true, result: await runWriteAction(action) };
       if (action.startsWith('launch:')) return { ok: true, result: runLaunch(action.slice('launch:'.length)) };
       if (action.startsWith('open:')) return { ok: true, result: runOpen(action.slice('open:'.length)) };
@@ -349,7 +363,7 @@ export function createCore(options = {}) {
       id: 'plugin', label: 'plugin log', path: cfg.logPath,
       exists: own.exists, bytes: own.bytes, lines: own.lines, error: own.error,
     });
-    return { ok: true, generatedAt: new Date().toISOString(), files, configured: cfg.logFiles.length };
+    return { ok: true, logs: { generatedAt: new Date().toISOString(), files, configured: cfg.logFiles.length } };
   }
 
   const getInventory = () => safe(async () => deps.readInventory(cfg));
@@ -456,12 +470,15 @@ export function createCore(options = {}) {
   /** config > credentials service > env; only the source is ever returned. */
   async function resolveRouterKey() {
     if (cfg.routerApiKey) return { value: cfg.routerApiKey, source: 'config' };
-    if (given.credentials && typeof given.credentials.get === 'function') {
+    const credentials = given.credentials;
+    if (credentials && (typeof credentials.resolve === 'function' || typeof credentials.get === 'function')) {
       try {
-        const resolved = await given.credentials.get(cfg.routerApiKeyEnv);
+        const resolved = typeof credentials.resolve === 'function'
+          ? await credentials.resolve(cfg.routerApiKeyEnv)
+          : await credentials.get(cfg.routerApiKeyEnv);
         const value = typeof resolved === 'string'
           ? resolved
-          : (resolved && typeof resolved === 'object' ? resolved.value : undefined);
+          : (resolved && typeof resolved.value === 'string' ? resolved.value : undefined);
         if (value) return { value, source: 'service' };
       } catch { /* fall through to env */ }
     }

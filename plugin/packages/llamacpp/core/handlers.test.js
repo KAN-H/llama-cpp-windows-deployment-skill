@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { createCore } from './core.js';
+import { handleRequest } from './routes/dispatch.js';
 import { ROUTE_SPECS } from './routes/registry.js';
 
 test('every route declared in the registry has a handler on the core', () => {
@@ -22,6 +27,28 @@ test('a failing collaborator yields ok:false instead of throwing', async () => {
   const result = await core.handlers.getInventory();
   assert.equal(result.ok, false);
   assert.match(result.error, /boom/);
+});
+
+test('the logs route returns the envelope consumed by the panel', async () => {
+  const core = createCore({
+    config: { logFiles: ['sample.log'] },
+    services: {
+      resolveLauncherRoot: () => ({ root: '', rootExists: false, source: 'unset' }),
+      targetAvailable: () => false,
+      tailLines: () => ({ exists: true, bytes: 3, lines: ['log'] }),
+    },
+  });
+  const spec = ROUTE_SPECS.find((route) => route.id === 'logs');
+  const res = {
+    writeHead(status) { this.status = status; },
+    end(body) { this.body = JSON.parse(body); },
+  };
+  await handleRequest(core, spec, { method: 'GET', headers: {}, url: spec.path }, res);
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.logs.configured, 1);
+  assert.deepEqual(res.body.logs.files[0].lines, ['log']);
 });
 
 test('a json read action returns the parsed payload, not just a flag', async () => {
@@ -56,6 +83,53 @@ test('a json read action with unparsable output still reports the text', async (
   const wrapped = await core.handlers.runAction({ action: 'params-json' });
   assert.equal(wrapped.result.data, undefined);
   assert.match(wrapped.result.text, /boom/);
+});
+
+test('unsupported structured preview reports an incompatible launcher', async () => {
+  const core = createCore({
+    config: {},
+    services: {
+      runHubCommand: async () => ({
+        ok: false, exitCode: 2, timedOut: false, elapsedMs: 4, truncated: false,
+        text: 'usage: llama-hub [options]\nllama-hub: error: unrecognized arguments: --json\n',
+      }),
+    },
+  });
+  const result = await core.handlers.runAction({ action: 'params-json' });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'launcher_contract_old');
+  assert.match(result.error, /启动器版本过旧或不兼容/);
+  assert.match(result.error, /--json/);
+
+  const unrelated = createCore({
+    config: {},
+    services: {
+      runHubCommand: async () => ({
+        ok: false, exitCode: 2, timedOut: false, elapsedMs: 4, truncated: false,
+        text: 'launcher: error: unrecognized arguments: --different\n',
+      }),
+    },
+  });
+  const otherResult = await unrelated.handlers.runAction({ action: 'params-json' });
+  assert.equal(otherResult.ok, true);
+  assert.equal(otherResult.result.code, undefined);
+  assert.equal(otherResult.result.ok, false);
+});
+
+test('unsupported parameter planning reports an incompatible launcher', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'llamacpp-contract-'));
+  try {
+    const entry = path.join(root, 'fake-launcher.cjs');
+    fs.writeFileSync(entry, "process.stderr.write('update_launchers.py: error: unrecognized arguments: --param-plan sample ctx-size 1024 --json\\n'); process.exitCode = 2;\n");
+    const core = createCore({ config: { launcherRoot: root, entryScript: 'fake-launcher.cjs', pythonPath: process.execPath } });
+    const result = await core.handlers.planParam({ rel: 'sample', key: 'ctx-size', value: 1024 });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'launcher_contract_old');
+    assert.match(result.error, /启动器版本过旧或不兼容/);
+    assert.match(result.error, /--param-plan/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('a disabled write never reaches the CLI', async () => {
@@ -124,6 +198,124 @@ test('the key itself never appears in a router payload', async () => {
   const result = await core.handlers.routerModels();
   assert.equal(result.ok, true);
   assert.equal(JSON.stringify(result).includes(secret), false);
+});
+
+test('router model arguments cannot echo the resolved API key', async () => {
+  const secret = 'fixture-router-secret';
+  let authorization;
+  const server = http.createServer((req, res) => {
+    authorization = req.headers.authorization;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({
+      data: [{ id: 'model', status: { value: 'loaded', args: ['--api-key', secret] } }],
+    }));
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const core = createCore({
+      config: { routerBase: `http://127.0.0.1:${server.address().port}`, routerApiKey: secret },
+      services: {
+        resolveLauncherRoot: () => ({ root: '', rootExists: false, source: 'unset' }),
+        targetAvailable: () => false,
+      },
+    });
+    const result = await core.handlers.routerModels();
+    assert.equal(result.ok, true);
+    assert.equal(authorization, `Bearer ${secret}`);
+    assert.equal(JSON.stringify(result).includes(secret), false);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});
+
+test('router management success and errors cannot echo the resolved API key', async () => {
+  const secret = 'fixture-router-secret';
+  const authorizations = [];
+  const server = http.createServer((req, res) => {
+    authorizations.push(req.headers.authorization);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/models/load') {
+      res.end(JSON.stringify({ success: true, nested: { [secret]: secret } }));
+    } else {
+      res.statusCode = 400;
+      res.end(JSON.stringify({ error: { message: `fixture failure ${secret}`, type: 'test' } }));
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const core = createCore({
+      config: {
+        routerBase: `http://127.0.0.1:${server.address().port}`,
+        routerApiKey: secret,
+        allowLaunch: true,
+      },
+      services: {
+        resolveLauncherRoot: () => ({ root: '', rootExists: false, source: 'unset' }),
+        targetAvailable: () => false,
+        readFreshness: () => ({ ok: true, stale: false }),
+      },
+    });
+    const results = [
+      await core.handlers.routerLoad({ model: 'model' }),
+      await core.handlers.routerUnload({ model: 'model' }),
+      await core.handlers.routerWake({ model: 'model' }),
+    ];
+    assert.deepEqual(results.map((result) => result.ok), [true, false, false]);
+    assert.deepEqual(authorizations, Array(3).fill(`Bearer ${secret}`));
+    assert.equal(JSON.stringify(results).includes(secret), false);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});
+
+test('DSH credentials resolve the key for all router operations', async () => {
+  const secret = 'fixture-router-key';
+  const calls = [];
+  const action = (name) => async (_cfg, key, model) => {
+    calls.push({ name, key, model });
+    return { ok: true };
+  };
+  const core = createCore({
+    config: { allowLaunch: true, routerApiKeyEnv: 'FIXTURE_ROUTER_KEY' },
+    services: {
+      resolveLauncherRoot: () => ({ root: '', rootExists: false, source: 'unset' }),
+      targetAvailable: () => false,
+      readFreshness: () => ({ ok: true, stale: false }),
+      credentials: {
+        async resolve(name) {
+          assert.equal(name, 'FIXTURE_ROUTER_KEY');
+          return { value: secret };
+        },
+      },
+      listRouterModels: async (_cfg, key, source) => {
+        calls.push({ name: 'list', key, source });
+        return { ok: true, models: [] };
+      },
+      loadRouterModel: action('load'),
+      unloadRouterModel: action('unload'),
+      wakeRouterModel: action('wake'),
+    },
+  });
+
+  const results = [
+    await core.handlers.routerModels(),
+    await core.handlers.routerLoad({ model: 'fixture' }),
+    await core.handlers.routerUnload({ model: 'fixture' }),
+    await core.handlers.routerWake({ model: 'fixture' }),
+  ];
+
+  assert.ok(results.every((result) => result.ok));
+  assert.equal(results[0].keyReady, true);
+  assert.deepEqual(calls.map((call) => call.name), ['list', 'load', 'unload', 'wake']);
+  assert.ok(calls.every((call) => call.key === secret));
+  assert.equal(calls[0].source, 'service');
+  assert.equal(JSON.stringify(results).includes(secret), false);
 });
 
 test('opening an unknown target is refused without touching the shell', async () => {

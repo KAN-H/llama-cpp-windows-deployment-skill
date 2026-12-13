@@ -80,6 +80,51 @@ test('an unknown job id cannot reach the filesystem', () => {
   });
 });
 
+test('corrupt persisted jobs fail visibly instead of disappearing during recovery', () => {
+  withStore((store) => {
+    const job = store.create('install-payload');
+    fs.writeFileSync(path.join(store.dir, `${job.id}.json`), '{invalid');
+    assert.throws(() => store.read(job.id), SyntaxError);
+    assert.throws(() => store.list(), SyntaxError);
+    assert.throws(() => store.recover(), SyntaxError);
+  });
+});
+
+test('a persistence failure is observable and does not block later jobs', async () => {
+  const dir = tempDir();
+  try {
+    const store = createJobStore({ dir });
+    let firstId;
+    const brokenStore = {
+      ...store,
+      create(...args) {
+        const job = store.create(...args);
+        firstId ??= job.id;
+        return job;
+      },
+      transition(id, patch) {
+        if (id === firstId) throw new Error('simulated disk failure');
+        return store.transition(id, patch);
+      },
+      finish(id, patch) {
+        if (id === firstId) throw new Error('simulated disk failure');
+        return store.finish(id, patch);
+      },
+    };
+    const runner = createJobRunner({
+      store: brokenStore,
+      handlers: { 'install-payload': async () => ({ ok: true }) },
+    });
+    const first = runner.submit('install-payload');
+    const second = runner.submit('install-payload');
+    await assert.rejects(runner.wait(first.id), /simulated disk failure/);
+    await runner.wait(second.id);
+    assert.equal(store.read(second.id).state, 'succeeded');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a run reaches succeeded and keeps its result', async () => {
   const dir = tempDir();
   try {
