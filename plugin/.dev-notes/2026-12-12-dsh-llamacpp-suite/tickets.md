@@ -13,10 +13,10 @@
 | T03 | **done** | 独立壳：token、401/403/404/405/413、19 条全部挂载 |
 | T04 | **done** | DSH 适配器：默认 6 工具、`allowLaunch` 时 7 个、19 条 exact 路由、无 webServer 时仍可用 |
 | T05 | **done** | 作业模型：状态机、单调进度、重启后 `interrupted`、同 kind 串行、取消（运行中/排队中）、id 防穿越 |
-| T06 | **进行中** | 宿主接缝 `clients/panel/host.js` 完成：两种宿主取数与注册、token 引导、禁用 API 静态检查；**3178 行面板本体未移植** |
+| T06 | **进行中** | 宿主接缝 + vendored 面板本体：bundle id 对齐、`vm` 求值通过、patch 默认全关；**面板尚未宿主无关化**（仍是 DSH bundle） |
 | T07–T20 | 未开始 | — |
 
-当前 **70 项 `node --test` 全绿**，`pnpm test`（含 workspace 不变量）退出 0。
+当前 **76 项 `node --test` 全绿**，`pnpm test`（含 workspace 不变量）退出 0。
 
 ## 依赖图
 

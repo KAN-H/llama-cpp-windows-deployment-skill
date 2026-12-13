@@ -1,0 +1,3177 @@
+/**
+ * dsh-llamacpp 客户端半侧（P6：三栏 iOS 模型中心）。
+ *
+ * 结构（playbook C 分栏 + B 大圆角，spec: outputs/2026-11-04-llamacpp-ui-redesign/02-ui-spec-b-three-column.md）：
+ *   sidebar.panellist 一枚图标（id `llamacpp`, order 22, label 本地模型）
+ *   main 同 key 的面板：侧栏 8 视图 + 主区 + 右详情抽屉
+ *
+ * 纪律（playbook §1.1「UI 是壳」）：
+ *   - 只 require('react') + fetch 本插件 8 条路由；无业务逻辑、无子进程、无文件 IO、无直接库访问。
+ *   - 按钮能不能点、动作叫什么，全部来自宿主 payload.capabilities（readActions / menu / flags / 两个开关）；
+ *     前端不自造策略，也不硬编码参数范围（编辑器的 min/max 由 --params-preview --json 给）。
+ *   - 启动语义与服务端一致：start "" "<bat>" 新开控制台窗口，关窗口即停止 —— 所以没有「停止」按钮。
+ *   - 参数写入：预检（--param-plan，不写）→ 一次性令牌 → 写入（--param-set，先备份）→ 应用更新重建。
+ *
+ * 约束：无 JSX / 无 import / 除 react 外不 require 任何模块 / 不用 process、document；
+ * 颜色只走 --dsw-alias-* token 且每个都写回退值。
+ */
+
+window.__ModuleLoader__.load({
+  id: '@kan-h/dsh-llamacpp',
+  factory(require) {
+    var module = { exports: {} };
+    var exports = module.exports;
+    var React = require('react');
+    var h = React.createElement;
+
+    // ------------------------------------------------------------------ tokens
+    var C = {
+      text: 'var(--dsw-alias-label-primary, inherit)',
+      muted: 'var(--dsw-alias-label-secondary, inherit)',
+      faint: 'var(--dsw-alias-label-tertiary, inherit)',
+      line: 'var(--dsw-alias-border-l1, rgba(127,127,127,0.28))',
+      line2: 'var(--dsw-alias-border-l2, rgba(127,127,127,0.4))',
+      card: 'var(--dsw-alias-bg-layer-2, rgba(127,127,127,0.06))',
+      base: 'var(--dsw-alias-bg-base, transparent)',
+      brand: 'var(--dsw-alias-brand-primary, #2563eb)',
+      ok: 'var(--dsw-alias-state-success-primary, #2f9e44)',
+      warn: 'var(--dsw-alias-state-warn-primary, #b26a00)',
+      bad: 'var(--dsw-alias-state-error-primary, #c92a2a)',
+      idle: 'var(--dsw-alias-state-idle-primary, #8a8f98)',
+      mono: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace)',
+      // 半透明衬底（只做背景，前景仍用 token 色）
+      brandSoft: 'rgba(37,99,235,0.10)',
+      brandSoft2: 'rgba(37,99,235,0.06)',
+      hover: 'rgba(127,127,127,0.08)',
+      active: 'rgba(127,127,127,0.13)',
+      fill: 'rgba(127,127,127,0.10)',
+      glass: 'rgba(127,127,127,0.05)',
+    };
+
+    var NAV = [
+      { id: 'overview', label: '概览', icon: 'gauge' },
+      { id: 'services', label: '服务', icon: 'server' },
+      { id: 'models', label: '模型', icon: 'cube' },
+      { id: 'params', label: '参数', icon: 'sliders' },
+      { id: 'ops', label: '运维', icon: 'terminal' },
+      { id: 'docs', label: '文档', icon: 'file' },
+      { id: 'logs', label: '日志', icon: 'list' },
+      { id: 'settings', label: '设置', icon: 'gear' },
+    ];
+
+    // ------------------------------------------------------------------ styles
+    var S = {
+      root: { position: 'relative', display: 'flex', flexDirection: 'row', height: '100%', minHeight: 0, width: '100%', color: C.text, fontSize: 13, lineHeight: 1.6, overflow: 'hidden' },
+
+      sidebar: { flex: '0 0 auto', width: 236, minWidth: 0, display: 'flex', flexDirection: 'column', borderRight: '1px solid ' + C.line, background: C.glass, backdropFilter: 'blur(18px) saturate(140%)' },
+      sideScroll: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 2, padding: '10px 8px' },
+      sideBottom: { flex: '0 0 auto', borderTop: '1px solid ' + C.line, padding: '10px 10px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, overflow: 'hidden' },
+      brand: { display: 'flex', alignItems: 'center', gap: 9, padding: '14px 14px 10px' },
+      brandMark: { width: 28, height: 28, borderRadius: 9, background: C.brandSoft, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.brand, flex: '0 0 auto' },
+      brandTitle: { fontSize: 14, fontWeight: 650, lineHeight: '18px' },
+      brandSub: { fontSize: 11, color: C.faint, lineHeight: '14px' },
+      navItem: { display: 'flex', alignItems: 'center', gap: 9, padding: '7px 9px', borderRadius: 9, cursor: 'pointer', color: C.text, border: '1px solid transparent', background: 'transparent', fontFamily: 'inherit', fontWeight: 400, textAlign: 'left', width: '100%' },
+      navItemActive: { background: C.brandSoft, border: '1px solid ' + C.brandSoft, color: C.text, fontWeight: 600, boxShadow: 'inset 2px 0 0 ' + C.brand },
+      navItemHover: { background: C.hover },
+      navLabel: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      navCount: { fontSize: 11, color: C.faint, fontVariantNumeric: 'tabular-nums' },
+
+      main: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: C.base },
+      toolbar: { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 16px', borderBottom: '1px solid ' + C.line, background: C.glass },
+      // 标题行统一 inline-flex + gap 8：让「?」与文字有呼吸，且垂直居中（纯 inline 做不到）。
+      toolbarTitle: { fontSize: 16, fontWeight: 650, lineHeight: '22px', display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 },
+      toolbarSub: { fontSize: 12, color: C.muted },
+      spacer: { flex: 1, minWidth: 8 },
+      body: { flex: 1, minHeight: 0, overflow: 'auto', padding: 18, display: 'flex', flexDirection: 'column', gap: 12 },
+
+      card: { border: '1px solid ' + C.line, borderRadius: 16, background: C.card, padding: '13px 15px', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
+      cardFlat: { border: '1px solid ' + C.line, borderRadius: 14, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 },
+      cardHead: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+      // 标题行用 inline-flex：让「?」紧跟在标题文字后面并垂直居中（纯 inline 做不到对齐）。
+      cardTitle: { fontSize: 13, fontWeight: 650, lineHeight: '18px', display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 },
+      tipWrap: { position: 'relative', display: 'inline-flex', flex: '0 0 auto' },
+      cardNote: { fontSize: 12, color: C.muted },
+      sectionGap: { display: 'flex', flexDirection: 'column', gap: 12 },
+
+      grid2: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12, alignItems: 'start' },
+      // 210px 会把单一服务的卡片压成窄条；260px 起才能在一行里排开「状态+端口+归属+操作」。
+      grid3: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 },
+      hero: { position: 'relative', border: '1px solid ' + C.line, borderRadius: 20, padding: '17px 19px', display: 'flex', flexDirection: 'column', gap: 10, overflow: 'hidden', background: 'linear-gradient(135deg, ' + C.brandSoft + ', ' + C.brandSoft2 + ' 55%, transparent)', boxShadow: '0 1px 2px rgba(0,0,0,0.04)' },
+      heroTitle: { fontSize: 21, fontWeight: 660, lineHeight: '27px', wordBreak: 'break-word' },
+      heroSub: { fontSize: 12, color: C.muted, wordBreak: 'break-word' },
+      heroRow: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+
+      rowSpace: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+      rowTight: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+      colGap: { display: 'flex', flexDirection: 'column', gap: 6 },
+
+      kv: { display: 'grid', gridTemplateColumns: 'minmax(96px, auto) 1fr', columnGap: 12, rowGap: 4, alignItems: 'baseline' },
+      key: { fontSize: 12, color: C.faint },
+      val: { fontSize: 12, wordBreak: 'break-word', minWidth: 0 },
+
+      table: { display: 'flex', flexDirection: 'column', border: '1px solid ' + C.line, borderRadius: 12, overflow: 'hidden' },
+      tr: { display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderTop: '1px solid ' + C.line, minWidth: 0 },
+      trHead: { borderTop: 'none', background: C.glass, fontSize: 11, color: C.faint, textTransform: 'uppercase', letterSpacing: '0.03em' },
+      trClick: { cursor: 'pointer' },
+      td: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 },
+      tdWrap: { minWidth: 0, wordBreak: 'break-word', fontSize: 12 },
+
+      btn: { fontFamily: 'inherit', fontWeight: 400, fontSize: 12, padding: '4px 11px', borderRadius: 10, lineHeight: '18px', border: '1px solid ' + C.line2, background: 'transparent', color: C.text, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' },
+      btnPrimary: { border: '1px solid ' + C.brand, color: C.brand, background: C.brandSoft, fontWeight: 600 },
+      btnDanger: { border: '1px solid ' + C.bad, color: C.bad, background: 'rgba(201,42,42,0.08)', fontWeight: 600 },
+      btnGhost: { border: '1px solid transparent', color: C.muted },
+      btnSmall: { padding: '2px 8px', fontSize: 11, borderRadius: 9, lineHeight: '16px' },
+      btnDisabled: { opacity: 0.45, cursor: 'default', border: '1px solid ' + C.line, background: 'transparent', color: C.text },
+      btnActive: { background: C.active },
+
+      input: { fontFamily: 'inherit', fontWeight: 400, fontSize: 12, padding: '4px 8px', borderRadius: 8, border: '1px solid ' + C.line2, background: 'transparent', color: C.text, minWidth: 0, outline: 'none' },
+      select: { fontFamily: 'inherit', fontWeight: 400, fontSize: 12, padding: '4px 8px', borderRadius: 8, border: '1px solid ' + C.line2, background: 'transparent', color: C.text, minWidth: 0 },
+
+      // 徽标/chip/tag 都是 flex 子项：`whiteSpace:'nowrap'` 会让 min-width:auto 等于整段文字宽，
+      // 容器撑不住就**画到外面**（2026-12-02 侧栏底部实测）。所以三者都必须允许收缩 + 裁剪。
+      badge: { display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + C.line, borderRadius: 999, padding: '0 8px', fontSize: 11, lineHeight: '19px', color: C.muted, whiteSpace: 'nowrap', minWidth: 0, maxWidth: '100%', overflow: 'hidden' },
+      dot: { width: 7, height: 7, borderRadius: 4, flex: '0 0 auto' },
+      chip: { display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid ' + C.line, borderRadius: 999, padding: '2px 9px', fontSize: 11, lineHeight: '18px', color: C.muted, background: 'transparent', cursor: 'pointer', whiteSpace: 'nowrap', minWidth: 0, maxWidth: '100%', overflow: 'hidden' },
+      chipActive: { border: '1px solid ' + C.brand, color: C.brand, background: C.brandSoft, fontWeight: 600 },
+
+      pre: { margin: 0, padding: '9px 11px', borderRadius: 9, background: C.fill, fontFamily: C.mono, fontSize: 11.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 420, overflow: 'auto' },
+      mono: { fontFamily: C.mono, fontSize: 11.5 },
+      link: { color: C.brand, textDecoration: 'none', fontSize: 12, cursor: 'pointer' },
+
+      empty: { padding: '26px 14px', textAlign: 'center', color: C.muted },
+      emptyTitle: { fontSize: 13, fontWeight: 600, color: C.text, marginBottom: 3 },
+      divider: { height: 1, background: C.line, margin: '2px 0' },
+
+      drawer: { flex: '0 0 auto', minWidth: 0, borderLeft: '1px solid ' + C.line, background: C.glass, backdropFilter: 'blur(18px) saturate(140%)', display: 'flex', flexDirection: 'column', overflow: 'hidden' },
+      drawerOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, zIndex: 30, boxShadow: '-12px 0 28px rgba(0,0,0,0.18)', maxWidth: '88%' },
+      drawerHead: { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: 8, padding: '11px 13px', borderBottom: '1px solid ' + C.line },
+      drawerTitle: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      drawerBody: { flex: 1, minHeight: 0, overflow: 'auto', padding: '12px 13px', display: 'flex', flexDirection: 'column', gap: 10 },
+
+      toastWrap: { position: 'absolute', left: '50%', bottom: 18, transform: 'translateX(-50%)', zIndex: 60, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center', pointerEvents: 'none', maxWidth: '90%' },
+      toast: { border: '1px solid ' + C.line2, borderRadius: 10, padding: '7px 13px', fontSize: 12, background: C.card, color: C.text, boxShadow: '0 6px 22px rgba(0,0,0,0.18)', pointerEvents: 'auto', wordBreak: 'break-word' },
+
+      sidebarToggle: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 26, borderRadius: 8, border: '1px solid ' + C.line2, background: 'transparent', color: C.text, cursor: 'pointer' },
+      overlayMask: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.28)', zIndex: 40 },
+      scrollBox: { maxHeight: 320, overflow: 'auto' },
+      listItem: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 9px', borderRadius: 9, cursor: 'pointer', border: '1px solid transparent', minWidth: 0 },
+      listItemActive: { background: C.brandSoft, border: '1px solid ' + C.brandSoft },
+      listItemHover: { background: C.hover },
+      ellipsis: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+      metric: { fontSize: 18, fontWeight: 650, lineHeight: '22px', fontVariantNumeric: 'tabular-nums' },
+      metricLabel: { fontSize: 11, color: C.faint },
+      tag: { fontSize: 10, lineHeight: '16px', padding: '0 6px', borderRadius: 6, border: '1px solid ' + C.line, color: C.muted, whiteSpace: 'nowrap', minWidth: 0, maxWidth: '100%', overflow: 'hidden' },
+    };
+
+    // ------------------------------------------------------------------ 基础工具
+    var TONE_COLOR = { ok: C.ok, warn: C.warn, bad: C.bad, idle: C.idle, brand: C.brand };
+
+    function badgeToneColor(tone) { return TONE_COLOR[tone] || C.idle; }
+
+    /**
+     * 四态浅底：只染背景，不动文字色。
+     * 之前四态只有圆点颜色不同，ok/warn 在小尺寸下几乎分不清；加一层极淡底可一眼分辨，
+     * 又不会在暗色主题下变成刺眼的色块（alpha 都在 0.10–0.14）。
+     */
+    var TONE_TINT = {
+      ok: 'rgba(47,158,68,0.10)',
+      warn: 'rgba(178,106,0,0.13)',
+      bad: 'rgba(201,42,42,0.10)',
+      brand: 'rgba(37,99,235,0.10)',
+      idle: 'transparent',
+    };
+
+    function badgeToneTint(tone) { return TONE_TINT[tone] || 'transparent'; }
+
+    function firstLine(text) {
+      var raw = String(text === null || text === undefined ? '' : text);
+      var line = raw.split('\n').filter(function (item) { return item.trim() !== ''; })[0] || raw;
+      return line.trim();
+    }
+
+    function fmtBytes(bytes) {
+      var n = Number(bytes);
+      if (!isFinite(n) || n <= 0) return '0 B';
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      return (n / 1024 / 1024).toFixed(1) + ' MB';
+    }
+
+    function fmtMs(ms) {
+      var n = Number(ms);
+      if (!isFinite(n)) return '-';
+      if (n < 1000) return n + ' ms';
+      return (n / 1000).toFixed(n < 10000 ? 2 : 1) + ' s';
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return '-';
+      try {
+        var d = new Date(iso);
+        if (isNaN(d.getTime())) return String(iso);
+        function two(v) { return v < 10 ? '0' + v : String(v); }
+        return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+      } catch (error) { return String(iso); }
+    }
+
+    function str(value) { return value === null || value === undefined ? '' : String(value); }
+
+    function truncate(text, n) {
+      var raw = str(text);
+      if (raw.length <= n) return raw;
+      return raw.slice(0, n) + '…';
+    }
+
+    function sameOrigin(payload) { return payload || {}; }
+
+    /** 把 CLI 文本按 `[1] xxx` / `== xxx ==` / `[OK]` 段标题切成可折叠块（保留纯文本回落）。 */
+    function splitSections(text) {
+      var raw = str(text);
+      if (!raw) return [];
+      var lines = raw.split(/\r?\n/);
+      var blocks = [];
+      var current = null;
+      function push() { if (current && (current.lines.length || current.title !== '概览')) blocks.push(current); }
+      for (var i = 0; i < lines.length; i += 1) {
+        var line = lines[i];
+        var m1 = /^\s*\[(\d+|[A-Za-z])\]\s+(\S.*)$/.exec(line);
+        var m2 = /^\s*={2,}\s*([^=\s][^=]*?)\s*={2,}\s*$/.exec(line);
+        if (m1) { push(); current = { title: m1[1] + ' · ' + m1[2].trim(), lines: [] }; continue; }
+        if (m2) { push(); current = { title: m2[1].trim(), lines: [] }; continue; }
+        if (!current) current = { title: '概览', lines: [] };
+        current.lines.push(line);
+      }
+      push();
+      return blocks.map(function (block) {
+        return { title: block.title, text: block.lines.join('\n').replace(/^\n+|\n+$/g, '') };
+      }).filter(function (block) { return block.text.length > 0 || block.title !== '概览'; });
+    }
+
+    /** 从错误对象里拿"真实错误首行"。 */
+    function errText(error) {
+      if (!error) return '未知错误';
+      var message = error.message || error.error || String(error);
+      return firstLine(message);
+    }
+
+    /** capabilities.readActions 可能是数组（宿主当前形状）或对象：统一成 id → spec。 */
+    function readActionMap(capabilities) {
+      var source = (capabilities && capabilities.readActions) || [];
+      var map = {};
+      if (Array.isArray(source)) {
+        for (var i = 0; i < source.length; i += 1) {
+          var item = source[i];
+          if (item && item.id) map[item.id] = item;
+        }
+      } else if (source && typeof source === 'object') {
+        for (var key in source) {
+          if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
+          var value = source[key] || {};
+          map[key] = value.id ? value : Object.assign({}, value, { id: key });
+        }
+      }
+      return map;
+    }
+
+    // ------------------------------------------------------------------ api
+    function readEnvelope(res) {
+      return res.json().catch(function () { return null; }).then(function (body) {
+        return { status: res.status, body: body };
+      });
+    }
+
+    function apiGet(url) {
+      return fetch(url, { cache: 'no-store', headers: { accept: 'application/json' } })
+        .then(readEnvelope)
+        .then(function (env) {
+          if (env.status >= 400 || !env.body || env.body.ok === false) {
+            var message = env.body && env.body.error ? env.body.error : ('HTTP ' + env.status);
+            var failure = new Error(String(message));
+            failure.status = env.status;
+            failure.body = env.body;
+            throw failure;
+          }
+          return env.body;
+        });
+    }
+
+    function apiPost(url, payload) {
+      return fetch(url, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', 'x-dsh-llamacpp': '1', accept: 'application/json' },
+        body: JSON.stringify(payload || {}),
+      }).then(readEnvelope);
+    }
+
+    /** POST 且把 HTTP 错误也读成 body（参数路由需要 code/hint）。 */
+    function apiPostSoft(url, payload) {
+      return apiPost(url, payload).then(function (env) {
+        var body = env.body || {};
+        if (body.ok === true) return body;
+        var failure = new Error(String(body.error || ('HTTP ' + env.status)));
+        failure.status = env.status;
+        failure.body = body;
+        throw failure;
+      });
+    }
+
+    /** GET 但把 `ok:false` 也当数据返回（菜单/归属/路由管理这类"读不到也要给人话"的端点）。 */
+    function apiGetSoft(url) {
+      return fetch(url, { cache: 'no-store', headers: { accept: 'application/json' } })
+        .then(readEnvelope)
+        .then(function (env) {
+          var body = env.body;
+          if (body && typeof body === 'object') return body;
+          return { ok: false, error: 'HTTP ' + env.status };
+        })
+        .catch(function (error) { return { ok: false, error: errText(error) }; });
+    }
+
+    // ------------------------------------------------------------------ icons
+    var ICON_PATHS = {
+      gauge: ['M12 14l4-4', 'M4.5 17a8.5 8.5 0 1 1 15 0'],
+      server: ['M4 5h16v5H4z', 'M4 14h16v5H4z', 'M7 7.5h.01', 'M7 16.5h.01'],
+      cube: ['M12 3l8 4.5v9L12 21l-8-4.5v-9z', 'M12 12l8-4.5', 'M12 12L4 7.5', 'M12 12v9'],
+      sliders: ['M4 7h10', 'M18 7h2', 'M4 17h4', 'M12 17h8', 'M14 5v4', 'M8 15v4'],
+      terminal: ['M4 5h16v14H4z', 'M7 10l2.5 2.5L7 15', 'M12 15h5'],
+      file: ['M6 3h8l4 4v14H6z', 'M13 3v5h5', 'M9 13h6', 'M9 17h4'],
+      list: ['M8 6h12', 'M8 12h12', 'M8 18h12', 'M4 6h.01', 'M4 12h.01', 'M4 18h.01'],
+      gear: ['M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', 'M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.3 1a7 7 0 0 0-1.7-1L14.5 3h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.3-1-2 3.4L6 10.5a7 7 0 0 0 0 1.9l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7 7 0 0 0 1.7-1l2.3 1 2-3.4-2-1.5a7 7 0 0 0 .1-.9z'],
+      menu: ['M4 7h16', 'M4 12h16', 'M4 17h16'],
+      close: ['M6 6l12 12', 'M18 6L6 18'],
+      refresh: ['M20 11a8 8 0 1 0-2.3 6.3', 'M20 5v6h-6'],
+      play: ['M8 5l11 7-11 7z'],
+      external: ['M14 4h6v6', 'M20 4l-9 9', 'M18 13v6H5V6h6'],
+      check: ['M5 12l4.5 4.5L19 7'],
+      chevron: ['M9 6l6 6-6 6'],
+      warn: ['M12 4l9 16H3z', 'M12 10v4', 'M12 17h.01'],
+      info: ['M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z', 'M12 11v5', 'M12 8h.01'],
+    };
+
+    function Icon(props) {
+      var size = (props && props.size) || 17;
+      var name = (props && props.name) || 'cube';
+      var paths = ICON_PATHS[name] || ICON_PATHS.cube;
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+        style: { flex: '0 0 auto', display: 'block' },
+      }, paths.map(function (d, index) { return h('path', { key: 'p' + index, d: d }); }));
+    }
+
+    // ------------------------------------------------------------------ 基础件
+    function Badge(props) {
+      var color = badgeToneColor(props.tone);
+      // 文字 span 必须自带省略：外层 minWidth:0 只解决"能收缩"，不解决"收起来之后怎么显示"。
+      // 全文仍可悬停查看（title）。
+      return h('span', {
+        style: Object.assign({}, S.badge, { background: badgeToneTint(props.tone) }, props.style || {}),
+        title: props.title || props.text,
+      },
+        h('span', { style: Object.assign({}, S.dot, { background: color }) }),
+        h('span', { style: S.ellipsis }, props.text));
+    }
+
+    function Tag(props) {
+      return h('span', { style: Object.assign({}, S.tag, props.style || {}) }, props.children || props.label);
+    }
+
+    function Btn(props) {
+      var tone = props.tone || 'default';
+      var base = Object.assign({}, S.btn);
+      if (tone === 'primary') base = Object.assign(base, S.btnPrimary);
+      else if (tone === 'danger') base = Object.assign(base, S.btnDanger);
+      else if (tone === 'ghost') base = Object.assign(base, S.btnGhost);
+      if (props.small) base = Object.assign(base, S.btnSmall);
+      if (props.active) base = Object.assign(base, S.btnActive);
+      var disabled = Boolean(props.disabled);
+      if (disabled) base = Object.assign(base, S.btnDisabled);
+      return h('button', {
+        type: 'button',
+        className: 'lm-btn',
+        style: Object.assign(base, props.style || {}),
+        onClick: disabled ? undefined : props.onClick,
+        disabled: disabled,
+        title: props.title || (disabled ? '当前不可用' : undefined),
+      }, props.icon ? h(Icon, { name: props.icon, size: props.small ? 12 : 14 }) : null, props.label);
+    }
+
+    function Chip(props) {
+      return h('button', {
+        type: 'button',
+        style: Object.assign({}, S.chip, props.active ? S.chipActive : {}, props.style || {}),
+        onClick: props.onClick,
+        title: props.title || props.label,
+      }, props.label);
+    }
+
+    function Seg(props) {
+      var options = props.options || [];
+      return h('div', { style: { display: 'inline-flex', border: '1px solid ' + C.line, borderRadius: 9, overflow: 'hidden' } },
+        options.map(function (option, index) {
+          var active = option.value === props.value;
+          return h('button', {
+            key: 'seg' + index,
+            type: 'button',
+            onClick: function () { props.onChange(option.value); },
+            style: {
+              fontFamily: 'inherit', fontWeight: 400, fontSize: 11, padding: '3px 9px', lineHeight: '17px', border: 'none',
+              borderLeft: index ? '1px solid ' + C.line : 'none', cursor: 'pointer',
+              background: active ? C.brandSoft : 'transparent',
+              color: active ? C.brand : C.muted,
+              fontWeight: active ? 600 : 400,
+            },
+          }, option.label);
+        }));
+    }
+
+    /**
+     * 一次性注入的样式表。
+     *
+     * 为什么必须有它：面板此前 100% 内联样式，而内联 style 对象**表达不了** `:hover`、
+     * `:focus-visible`、`@keyframes`、`@media`——也就是"悬停气泡 / 过渡动画"在纯内联方案下
+     * 物理上做不到。这里只加「内联做不到的那几件事」，布局仍走内联，避免两套写法的泥潭。
+     * 同类先例：dsh-writer 的 `dsh-writer-style`（同一个 bundle 契约内，允许注入 DOM）。
+     *
+     * 约定：所有类名 `lm-` 前缀；颜色只引 `--dsw-alias-*` 且**每个都带回退值**，
+     * 防止宿主换主题时读到空值。`prefers-reduced-motion` 下全部降级为瞬时。
+     */
+    var LM_CSS = `
+.lm-tipwrap{position:relative;display:inline-flex;flex:0 0 auto}
+.lm-tipbtn{width:16px;height:16px;border-radius:50%;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.32));background:transparent;color:var(--dsw-alias-label-tertiary,#8e8e93);font-size:10px;line-height:1;cursor:help;display:grid;place-items:center;padding:0;font-family:inherit;transition:color 180ms cubic-bezier(.32,.72,0,1),border-color 180ms cubic-bezier(.32,.72,0,1),transform 180ms cubic-bezier(.32,.72,0,1)}
+.lm-tipwrap:hover .lm-tipbtn,.lm-tipbtn:focus-visible{color:var(--dsw-alias-brand-primary,#007aff);border-color:var(--dsw-alias-brand-primary,#007aff);transform:scale(1.08)}
+.lm-tipbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#007aff);outline-offset:2px}
+/* 唯一的浮层：直接挂 document.body，父链上没有任何祖先，所以 position:fixed 一定以视口为基准。
+   为什么不能用「气泡留在原地 + fixed」：祖先若有 animation/transform/backdrop-filter/filter/will-change，
+   都会成为 fixed 的包含块，坐标会被当成容器内偏移 → 气泡整体漂移（用户实测过）。
+   client.js 只能 require('react')，拿不到 createPortal，所以用「一个 body 下的浮层 + 文字镜子」实现。 */
+.lm-tip{position:fixed;z-index:9999;left:0;top:0;width:max-content;max-width:330px;padding:8px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,rgba(60,60,67,.18));background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1c1c1e);box-shadow:0 18px 48px -18px rgba(0,0,0,.32);font-size:11.5px;line-height:1.55;font-weight:400;opacity:0;visibility:hidden;transform:translateY(-4px) scale(.98);transform-origin:top center;transition:opacity 200ms cubic-bezier(.32,.72,0,1),transform 200ms cubic-bezier(.32,.72,0,1),visibility 0s linear 200ms;pointer-events:none;text-align:left;white-space:normal}
+.lm-tip--show{opacity:1;visibility:visible;transform:none;transition-delay:40ms,40ms,0s}
+.lm-tip--up{transform:translateY(4px) scale(.98);transform-origin:bottom center}
+.lm-tip-src{display:none}
+.lm-enter{animation:lm-enter 320ms cubic-bezier(.32,.72,0,1) both}
+@keyframes lm-enter{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+.lm-card{transition:box-shadow 240ms cubic-bezier(.32,.72,0,1)}
+.lm-card:hover{box-shadow:0 6px 20px -8px rgba(0,0,0,.18)}
+.lm-btn{transition:background 180ms cubic-bezier(.32,.72,0,1),border-color 180ms cubic-bezier(.32,.72,0,1),transform 180ms cubic-bezier(.32,.72,0,1)}
+.lm-btn:active:not([disabled]){transform:scale(.97)}
+.lm-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#007aff);outline-offset:2px}
+@media (prefers-reduced-motion: reduce){.lm-enter,.lm-card,.lm-btn,.lm-tip,.lm-tipbtn{animation-duration:.001ms !important;transition-duration:.001ms !important;scroll-behavior:auto !important}}
+`;
+
+    function ensureStyle() {
+      try {
+        if (document.getElementById('dsh-llamacpp-style')) return;
+        var el = document.createElement('style');
+        el.id = 'dsh-llamacpp-style';
+        el.textContent = LM_CSS;
+        document.head.appendChild(el);
+      } catch (e) { /* 无 document 环境（测试/SSR）忽略 */ }
+    }
+
+    /**
+     * 「?」说明气泡。
+     *
+     * 用途：把**静态解释**从常显文案收进气泡，让界面不再碎。
+     * 禁止用途：错误修法 / 安全红线 / 预检 warnings / 空态指引 / 危险确认 /
+     * 随值变化的警告 / 未生效状态 / 长任务运行态 —— 这些必须常显（见 PLAN-v3 §2.2）。
+     *
+     * 定位方案（两次踩坑后的结论）：
+     * 1. 气泡留在原地用 absolute → 被 `.body{overflow:auto}` 裁剪（用户实测：被侧栏切断）。
+     * 2. 改成 fixed 但仍留在原地 → 祖先若有 animation/backdrop-filter 会变成包含块，
+     *    fixed 变成"相对祖先"，坐标被当容器内偏移 → 气泡满屏漂移（用户实测）。
+     * 3. 现在：**一个 body 下的浮层**，正文用隐藏的 `.lm-tip-src` 作"文字镜子"。
+     *    浮层父链只有 body，fixed 必然以视口为基准；坐标按触发器实时夹取，永不越界。
+     */
+    function ensureTipLayer() {
+      ensureStyle();
+      var el;
+      try { el = document.getElementById('dsh-llamacpp-tip-layer'); } catch (e) { return null; }
+      if (el) return el;
+      try {
+        el = document.createElement('div');
+        el.id = 'dsh-llamacpp-tip-layer';
+        el.className = 'lm-tip';
+        el.setAttribute('role', 'tooltip');
+        document.body.appendChild(el);
+        // 滚动/改窗口：**只有仍然悬停或聚焦在同一个「?」上**才跟随重定位，否则收起。
+        // 之前的写法只要 __owner 存在就 reposition，而 hide() 又不清理 owner →
+        // 悬停过一次之后，任何滚动（侧栏、会话列表、整页）都会把气泡重新弹出来。
+        var isHot = function (owner) {
+          var wrap = owner && owner.parentElement;
+          if (!wrap) return false;
+          try { return wrap.matches(':hover') || wrap.matches(':focus-within'); } catch (e2) { return false; }
+        };
+        var follow = function () {
+          var owner = el.__owner;
+          if (!owner) return;
+          if (!isHot(owner)) { el.__owner = null; el.classList.remove('lm-tip--show'); return; }
+          if (typeof el.__reposition === 'function') el.__reposition();
+        };
+        window.addEventListener('scroll', follow, true);
+        window.addEventListener('resize', follow);
+        // 兜底：指针落到任何「?」容器之外就收起。
+        // 覆盖 React 不会补发 mouseleave 的情况（切视图 / 切到 DSH 会话页 / 点左侧栏），
+        // 否则固定定位的浮层会跟着页面跑、盖在别的界面上。
+        window.addEventListener('pointerover', function (e) {
+          var t = e.target;
+          var inside = false;
+          try { inside = !!(t && t.closest && t.closest('.lm-tipwrap')); } catch (e2) { inside = false; }
+          if (!inside) { el.__owner = null; el.classList.remove('lm-tip--show'); }
+        }, true);
+      } catch (e) { return null; }
+      return el;
+    }
+
+    function Tip(props) {
+      var src = React.useRef(null);
+
+      function show() {
+        var layer = ensureTipLayer();
+        var mirror = src.current;
+        if (!layer || !mirror || !mirror.parentElement) return;
+        layer.textContent = mirror.textContent || '';
+        var r = mirror.parentElement.getBoundingClientRect();
+        var vw = window.innerWidth || 1024;
+        var vh = window.innerHeight || 768;
+        var w = Math.min(layer.offsetWidth || 280, 330);
+        var h = layer.offsetHeight || 64;
+        // 水平：与触发器居中对齐后夹在 [12, vw-w-12]
+        var left = r.left + r.width / 2 - w / 2;
+        left = Math.max(12, Math.min(left, Math.max(12, vw - w - 12)));
+        // 垂直：默认下方，放不下且上方有空间就翻面
+        var below = r.bottom + 8;
+        var flip = below + h > vh - 12 && r.top - h - 8 > 12;
+        layer.classList.toggle('lm-tip--up', flip);
+        layer.style.left = Math.round(left) + 'px';
+        layer.style.top = Math.round(flip ? r.top - h - 8 : below) + 'px';
+        // 浮层是全局共享的：记下"当前主人"，hide() 只允许主人自己收起，
+        // 否则 A 的 mouseleave 可能把刚由 B 展开的气泡关掉（Copilot 指出的 major）。
+        layer.__owner = mirror;
+        layer.__reposition = show;
+        layer.setAttribute('aria-hidden', 'false');
+        // 键盘用户：把气泡和触发按钮关联起来，读屏才会念说明
+        var btn = mirror.parentElement.querySelector('.lm-tipbtn');
+        if (btn) btn.setAttribute('aria-describedby', 'dsh-llamacpp-tip-layer');
+        layer.classList.add('lm-tip--show');
+      }
+
+      function hide() {
+        try {
+          var el = document.getElementById('dsh-llamacpp-tip-layer');
+          if (!el) return;
+          // 只有当前主人能收起（避免互相踩），但收起时**必须清掉 owner**：
+          // 残留的 owner 会被 scroll/resize 的 follow 重新"复活"（实测 bug）。
+          if (el.__owner === src.current) {
+            el.__owner = null;
+            el.classList.remove('lm-tip--show');
+            el.setAttribute('aria-hidden', 'true');
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      // 组件卸载（切视图 / 切到 DSH 会话页）时 React 不会补发 mouseleave，
+      // 必须自己收尾，否则固定定位的浮层会盖在别页面上。
+      React.useEffect(function () {
+        return function () {
+          try {
+            var el = document.getElementById('dsh-llamacpp-tip-layer');
+            if (el) { el.__owner = null; el.classList.remove('lm-tip--show'); }
+          } catch (e) { /* ignore */ }
+        };
+      }, []);
+
+      return h('span', {
+        className: 'lm-tipwrap',
+        style: S.tipWrap,
+        onMouseEnter: show,
+        onMouseLeave: hide,
+        onFocus: show,
+        onBlur: hide,
+      },
+        h('button', {
+          type: 'button',
+          className: 'lm-tipbtn',
+          'aria-label': props.label || '说明',
+        }, '?'),
+        h('span', { ref: src, className: 'lm-tip-src' }, props.children));
+    }
+
+    function Card(props) {
+      ensureStyle();
+      return h('section', { className: 'lm-card', style: Object.assign({}, S.card, props.style || {}) },
+        (props.title || props.right)
+          ? h('div', { style: S.cardHead },
+            props.title ? h('div', { style: { flex: 1, minWidth: 0 } },
+              h('div', { style: S.cardTitle },
+                props.title,
+                // tip = 静态解释 → 「?」；note = 必须常显的一行（安全/生效状态/运行态）
+                props.tip ? h(Tip, { right: props.tipRight }, props.tip) : null),
+              props.note ? h('div', { style: S.cardNote }, props.note) : null) : null,
+            props.right || null)
+          : null,
+        props.children);
+    }
+
+    function KV(props) {
+      var rows = (props.items || []).filter(Boolean);
+      return h('div', { style: S.kv }, rows.map(function (item, index) {
+        var value = item.value;
+        var shown = value === null || value === undefined || value === ''
+          ? '-' : (typeof value === 'object' ? JSON.stringify(value) : String(value));
+        return [
+          h('div', { key: 'k' + index, style: S.key }, item.label),
+          h('div', { key: 'v' + index, style: S.val }, item.node || shown),
+        ];
+      }));
+    }
+
+    function Empty(props) {
+      return h('div', { style: S.empty },
+        h('div', { style: S.emptyTitle }, props.title || '还没有数据'),
+        props.hint ? h('div', { style: { fontSize: 12 } }, props.hint) : null,
+        props.children || null);
+    }
+
+    function ErrorCard(props) {
+      var message = errText(props.message);
+      return h('div', {
+        style: { border: '1px solid ' + C.bad, borderLeft: '3px solid ' + C.bad, borderRadius: 14, padding: '11px 13px', display: 'flex', flexDirection: 'column', gap: 7, background: 'rgba(201,42,42,0.06)' },
+      },
+        h('div', { style: { fontSize: 13, fontWeight: 650, color: C.bad } }, props.title || '出错了'),
+        props.detail ? h('div', { style: S.cardNote }, props.detail) : null,
+        h('pre', { style: Object.assign({}, S.pre, { color: C.bad, maxHeight: 140 }) }, message),
+        props.hint ? h('div', { style: S.cardNote }, props.hint) : null,
+        props.onRetry ? h('div', null, h(Btn, {
+          label: props.retryLabel || '重试',
+          tone: props.retryTone || 'default',
+          onClick: props.onRetry,
+          small: true,
+          title: props.retryTitle || '',
+        })) : null);
+    }
+
+    function Table(props) {
+      var columns = props.columns || [];
+      var template = columns.map(function (column) { return column.flex ? column.flex + 'fr' : 'auto'; }).join(' ');
+      function cellStyle(column) { return Object.assign({}, S.td, column && column.align === 'right' ? { textAlign: 'right' } : {}); }
+      return h('div', { style: S.table },
+        h('div', { style: Object.assign({}, S.tr, S.trHead, { display: 'grid', gridTemplateColumns: template }) },
+          columns.map(function (column, index) {
+            return h('div', { key: 'h' + index, style: Object.assign(cellStyle(column), { color: C.faint, fontSize: 11 }) }, column.label);
+          })),
+        (props.rows || []).length === 0
+          ? h('div', { style: { padding: '14px 10px' } }, h(Empty, { title: props.emptyTitle || '没有匹配的行', hint: props.emptyHint || '' }))
+          : props.rows.map(function (row, rowIndex) {
+            return h('div', {
+              key: 'r' + rowIndex,
+              onClick: row.onClick,
+              title: row.title,
+              style: Object.assign({}, S.tr, {
+                display: 'grid',
+                gridTemplateColumns: template,
+                cursor: row.onClick ? 'pointer' : 'default',
+                background: row.active ? C.brandSoft : row.tone === 'warn' ? 'rgba(178,106,0,0.06)' : 'transparent',
+              }),
+            }, (row.cells || []).map(function (cell, cellIndex) {
+              var column = columns[cellIndex] || {};
+              return h('div', { key: 'c' + cellIndex, style: cellStyle(column) }, cell);
+            }));
+          }));
+    }
+
+    function Field(props) {
+      return h('label', { style: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 } },
+        h('span', { style: { fontSize: 11, color: C.faint } }, props.label),
+        props.children);
+    }
+
+    function TextInput(props) {
+      return h('input', {
+        type: props.type || 'text',
+        value: props.value === null || props.value === undefined ? '' : props.value,
+        placeholder: props.placeholder || '',
+        min: props.min,
+        max: props.max,
+        onChange: function (event) { props.onChange(event.target.value); },
+        onKeyDown: props.onEnter ? function (event) { if (event.key === 'Enter') props.onEnter(); } : undefined,
+        style: Object.assign({}, S.input, props.style || {}),
+        disabled: props.disabled,
+      });
+    }
+
+    function Select(props) {
+      return h('select', {
+        value: props.value,
+        onChange: function (event) { props.onChange(event.target.value); },
+        style: Object.assign({}, S.select, props.style || {}),
+        disabled: props.disabled,
+      }, (props.options || []).map(function (option) {
+        return h('option', { key: option.value, value: option.value }, option.label);
+      }));
+    }
+
+    // ------------------------------------------------------------------ 视图兜底
+    var BoundaryBase = React.Component || (function () { function Base(props) { this.props = props; this.state = {}; } return Base; }());
+    class ErrorBoundary extends BoundaryBase {
+      constructor(props) {
+        super(props);
+        this.state = { error: null };
+      }
+      componentDidCatch(error) {
+        try { console.warn('[llamacpp] 视图渲染失败（已兜底）', error); } catch (east) { /* ignore */ }
+      }
+      render() {
+        if (this.state && this.state.error) {
+          return h(ErrorCard, {
+            title: '视图渲染失败（前端兜底）',
+            message: String((this.state.error && this.state.error.message) || this.state.error),
+            detail: '这不是启动器故障：宿主数据形状与预期不符时，兜底卡片会接住，而不是整页白屏。切到别的视图再回来即可重试。',
+          });
+        }
+        return this.props.children;
+      }
+    }
+
+    function withBoundary(child) {
+      return h(ErrorBoundary, null, child);
+    }
+
+    // ------------------------------------------------------------------ hooks
+    /**
+     * 量**面板容器**宽度，而不是窗口宽度。
+     *
+     * 为什么必须换：在 DSH 里，这个面板只占窗口的一部分（左侧还有 DSH 自己的导航/工作区，
+     * 实测约 1165 CSS px / 窗口 1270）。原来用 window.innerWidth + 18vw，等于拿整窗去算：
+     *   - 断点（1240/1060/760）会**偏晚触发** —— 面板已经挤了但 compact 还没开；
+     *   - 侧栏 18vw 相对面板偏宽（19.7% vs 设计 18%）。
+     * 独立预览页里"面板宽度 == 窗口宽度"，所以这个问题在预览里永远暴露不出来。
+     *
+     * 返回 [width, containerRef]，把 ref 挂到面板根节点上。
+     * 没有 ResizeObserver 时退化为"窗口 resize 时重读 clientWidth"，保证不会卡死。
+     */
+    function useContainerWidth() {
+      var initial = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1600;
+      var state = React.useState(initial);
+      var nodeRef = React.useRef(null);
+      React.useEffect(function () {
+        var node = nodeRef.current;
+        if (!node) return undefined;
+        var apply = function (w) { if (w > 0) state[1](Math.round(w)); };
+        apply(node.clientWidth);
+        if (typeof ResizeObserver === 'function') {
+          var ro = new ResizeObserver(function (entries) {
+            var e = entries && entries[0];
+            apply((e && e.contentRect && e.contentRect.width) || node.clientWidth);
+          });
+          try { ro.observe(node); } catch (err) { /* ignore */ }
+          return function () { try { ro.disconnect(); } catch (err) { /* ignore */ } };
+        }
+        // 退路：老环境没有 RO，至少在窗口尺寸变化时按容器实际宽度重算
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+        var onResize = function () { apply(node.clientWidth); };
+        window.addEventListener('resize', onResize);
+        return function () { window.removeEventListener('resize', onResize); };
+      }, []);
+      return [state[0], nodeRef];
+    }
+
+    function useTicker(active) {
+      var state = React.useState(Date.now());
+      React.useEffect(function () {
+        if (!active) return undefined;
+        var timer = setInterval(function () { state[1](Date.now()); }, 500);
+        return function () { clearInterval(timer); };
+      }, [active]);
+      return state[0];
+    }
+
+    // ===== VIEWS =====
+
+    /** 二阶确认按钮：第一次点只"上膛"，3 秒内再点才真的执行（防误触，不是安全边界）。 */
+    function GuardBtn(props) {
+      var app = props.app;
+      var armed = app.isArmed(props.action);
+      var disabled = Boolean(props.disabled) || Boolean(app.running);
+      return h(Btn, {
+        label: armed ? (props.confirmLabel || '确认？') : props.label,
+        tone: armed ? 'danger' : (props.tone || 'default'),
+        disabled: disabled,
+        icon: props.icon,
+        small: props.small,
+        title: disabled ? props.title : (armed ? '再点一次执行：' + (props.label || '') : props.title),
+        onClick: function () {
+          if (armed) {
+            app.clearConfirm();
+            app.runAction(props.action, props.label || props.action);
+          } else {
+            app.armConfirm(props.action);
+          }
+        },
+      });
+    }
+
+    function Metric(props) {
+      return h('div', { style: Object.assign({}, S.cardFlat, { gap: 2, flex: '1 1 120px' }) },
+        h('div', { style: S.metric }, props.value),
+        h('div', { style: S.metricLabel }, props.label));
+    }
+
+    function LoadingBlock(props) {
+      return h(Empty, { title: '读取中…', hint: props && props.hint ? props.hint : '正在问宿主半边。' });
+    }
+
+    function ResultBlock(props) {
+      var run = props.run;
+      var rawState = React.useState(false);
+      var raw = rawState[0];
+      var setRaw = rawState[1];
+      if (!run) {
+        return h(Empty, {
+          title: '还没有动作结果',
+          hint: '点上面任一按钮：结果会留在这里（切换视图也不丢）；启动/打开/命令三类都有对应展示。',
+        });
+      }
+      if (run.running) {
+        var elapsed = props.now && run.startedAt ? Math.max(0, props.now - run.startedAt) : 0;
+        return h(Card, { title: run.label || run.action, note: '正在执行…' },
+          h('div', { style: S.rowSpace },
+            h(Badge, { tone: 'warn', text: '已用 ' + (elapsed / 1000).toFixed(1) + ' s' }),
+            h('span', { style: S.cardNote }, '长命令（--check / --diagnose）通常 1–10 秒；不要重复点。')));
+      }
+      if (run.error) {
+        return h(ErrorCard, {
+          title: (run.label || run.action || '动作') + ' 失败',
+          message: run.error,
+          hint: run.hint || '403 = 能力开关没开或令牌失效（看原因首行）；400 = 参数被启动器拒绝。可到「设置 → 数据路由自检」逐条排查。',
+        });
+      }
+      var result = run.result || {};
+      if (result.type === 'launch') {
+        return h(Card, { title: '已启动 ' + (result.target || ''), right: h(Badge, { tone: 'ok', text: '端口 ' + (result.port || '-') }) },
+          h('div', { style: S.cardNote }, result.note || ''),
+          h('pre', { style: S.pre }, result.bat || ''));
+      }
+      if (result.type === 'open') {
+        return h(Card, { title: '已用系统默认程序打开' },
+          h('div', { style: S.mono }, result.target || ''));
+      }
+      if (result.type === 'refused') {
+        return h(ErrorCard, { title: '被拒绝（能力开关）', message: result.error || '动作未执行', hint: '这是保护，不是故障：到 profile 的 llamacpp 行打开对应开关，再 dsh stop → dsh start。' });
+      }
+      var tone = result.timedOut ? 'bad' : result.exitCode === 0 ? 'ok' : 'warn';
+      var sections = splitSections(result.text);
+      var head = h('div', { style: S.rowSpace },
+        h(Badge, { tone: tone, text: result.verdict || ('exit ' + result.exitCode) }),
+        h('span', { style: S.cardNote }, '耗时 ' + fmtMs(result.elapsedMs) + ' · ' + str(result.charCount) + ' 字符' + (result.truncated ? ' · 已截断' : '')),
+        h('span', { style: S.spacer }),
+        h(Btn, { label: raw ? '结构化' : '原始文本', small: true, onClick: function () { setRaw(!raw); } }));
+      var body;
+      if (result.json && result.data) {
+        body = h('pre', { style: S.pre }, JSON.stringify(result.data, null, 2));
+      } else if (raw || sections.length <= 1) {
+        body = h('pre', { style: S.pre }, result.text || '（没有输出）');
+      } else {
+        body = h('div', { style: S.colGap }, sections.map(function (block, index) {
+          return h('details', { key: 'sec' + index, open: index === 0, style: { borderTop: '1px solid ' + C.line, paddingTop: 6 } },
+            h('summary', { style: { cursor: 'pointer', fontSize: 12, color: C.muted } }, block.title + '（' + block.text.split('\n').length + ' 行）'),
+            h('pre', { style: S.pre }, block.text));
+        }));
+      }
+      return h(Card, { title: result.title || '命令结果', right: h(Badge, { tone: tone, text: result.verdict || ('exit ' + result.exitCode) }) }, head, body);
+    }
+
+    // ---------------------------------------------------------------- drawer
+    function DrawerService(props) {
+      var app = props.app;
+      var key = props.data.key;
+      var status = app.status || {};
+      var ports = status.ports || [];
+      var item = null;
+      for (var i = 0; i < ports.length; i += 1) if (ports[i].key === key) item = ports[i];
+      if (!item) return h(Empty, { title: '找不到这个服务', hint: '状态可能刚刷新过，关掉抽屉重开试试。' });
+      var caps = app.caps();
+      var owners = (app.owners && app.owners.owners) || [];
+      var owner = null;
+      for (var j = 0; j < owners.length; j += 1) if (owners[j].port === item.port) owner = owners[j];
+      var menu = null;
+      var targets = (app.launchMenu && app.launchMenu.targets) || [];
+      for (var k = 0; k < targets.length; k += 1) if (targets[k].key === key) menu = targets[k];
+      var routerData = app.routerData || null;
+      var loadedId = routerData && routerData.loadedId;
+      var stopAction = 'stop:' + key;
+      var armed = app.isArmed(stopAction);
+      var isRouter = key === 'router';
+      var hasMenu = Boolean(menu && menu.entries && menu.entries.length);
+
+      return h('div', { style: S.colGap },
+        h('div', { style: S.rowTight },
+          h(Badge, { tone: item.listening ? 'ok' : 'idle', text: item.listening ? '在线' : '离线' }),
+          h(Tag, { label: '端口 ' + (item.port === null ? '-' : item.port) }),
+          hasMenu ? h(Tag, { label: '脚本菜单 ' + menu.entries.length + ' 项' }) : null,
+          isRouter ? h(Tag, { label: 'router' }) : null,
+          // 原来是下面一段常显的「切换模型：到「服务」视图顶部…」→ 纯静态解释，收进「?」。
+          isRouter ? h(Tip, null, '切换模型：到「服务」视图顶部的『Router 模型管理』点「加载 / 切换」；router 会自己换出旧模型，不需要重启端口。') : null),
+
+        h(KV, { items: [
+          { label: '服务', value: item.label },
+          { label: '启动脚本', value: item.bat },
+          { label: '探活', value: item.listening ? 'TCP connect 成功' : ('TCP connect 失败：' + (item.error || 'closed')) },
+          { label: '归属', value: owner && owner.pid ? ('pid ' + owner.pid + ' · ' + owner.name + (owner.verified ? '（已校验）' : '（未校验）')) : '端口空闲' },
+          isRouter ? { label: 'loaded', value: loadedId || '（无 loaded 模型）' } : null,
+        ].filter(Boolean) }),
+
+        hasMenu
+          ? h('div', { style: S.colGap },
+            // 原来这里有两段常显说明（菜单编号含义 + 退出行为），都是静态机制解释 → 合成一个「?」。
+            h('div', { style: S.cardTitle }, '选一个模型直接启动',
+              h(Tip, null, '编号与脚本菜单一一对应；插件把选择喂给脚本自己的菜单，脚本的检查/横幅/参数/pause 全部照跑（新控制台窗口）。'
+                + '服务器退出后包装脚本会补一个空行 + 退出项，让菜单正常退出（不会空转刷屏）。')),
+            h('div', { style: Object.assign({}, S.scrollBox, S.colGap, { maxHeight: 320 }) }, menu.entries.map(function (entry) {
+              var busy = app.launchBusy === (key + ':' + entry.n);
+              return h('div', { key: entry.n, style: Object.assign({}, S.cardFlat, { gap: 4 }) },
+                h('div', { style: S.rowSpace },
+                  h('span', { style: { fontSize: 11, color: C.faint, minWidth: 16 } }, String(entry.n)),
+                  h('span', { style: { fontSize: 12, minWidth: 0, wordBreak: 'break-word', flex: 1 } }, entry.label),
+                  h(Btn, {
+                    label: busy ? '启动中…' : '启动此项', small: true, tone: 'primary',
+                    disabled: busy || !caps.allowLaunch,
+                    title: caps.allowLaunch ? '' : '需要 allowLaunch',
+                    onClick: function () { app.launchChoiceAction(key, entry); },
+                  })),
+                entry.answers && entry.answers.length
+                  ? h('div', { style: S.cardNote }, '脚本会追问 ' + entry.answers.length + ' 次，自动回答：' + entry.answers.map(function (answer) { return answer === '' ? '回车' : answer; }).join(' / '))
+                  : null);
+            }))
+          )
+          : null,
+        h('div', { style: S.divider }),
+        h('div', { style: S.rowTight },
+          isRouter
+            ? h(Btn, { label: '去 Router 模型管理', tone: 'primary', icon: 'server', onClick: function () { app.closeDrawer(); app.setView('services'); } })
+            : null,
+          hasMenu
+            ? h(Btn, { label: '打开脚本原菜单（手动选）', icon: 'terminal', disabled: !caps.allowLaunch, title: '打开的就是脚本自己的 set /p 菜单窗口', onClick: function () { app.runAction('launch:' + key, '启动 ' + item.label); } })
+            : h(GuardBtn, { app: app, action: 'launch:' + key, label: '启动（新控制台窗口）', confirmLabel: '确认启动（占显存）', tone: 'primary', icon: 'play', disabled: !caps.allowLaunch }),
+          owner && owner.verified
+            ? h(Btn, {
+              label: armed ? '确认停止？' : '停止服务', tone: armed ? 'danger' : 'default',
+              disabled: !caps.allowLaunch || app.stopBusy === key,
+              title: '只终止校验通过的 llama-server（pid ' + owner.pid + '）',
+              onClick: function () {
+                if (armed) { app.clearConfirm(); app.stopServiceAction(key); } else { app.armConfirm(stopAction); }
+              },
+            })
+            : null,
+          h(Btn, { label: '打开 Web UI', icon: 'external', onClick: function () { app.runAction('open:webui:' + key, '打开 Web UI'); } }),
+          h('a', { href: 'http://127.0.0.1:' + (item.port || 0) + '/', target: '_blank', rel: 'noreferrer', style: S.link }, '在浏览器打开 ↗')),
+
+        h('div', { style: S.cardNote }, !caps.allowLaunch
+          ? 'allowLaunch=false：启动/停止/切模型都被宿主拒绝（这里只是置灰，原因来自宿主 capabilities）。'
+          : (owner && owner.verified
+            ? '「停止服务」只终止这个四项校验通过的 llama-server 进程树；不按进程名/端口盲杀。'
+            : '端口空闲或归属未校验时不提供停止；启动服务后回到「服务」视图刷新归属即可。')),
+        h('div', { style: S.cardNote }, '启动机制与 llama-hub.bat 一致：新开控制台窗口跑脚本，窗口独立，关掉即停。'));
+    }
+
+    function DrawerModel(props) {
+      var app = props.app;
+      var rel = props.data.rel;
+      var models = (app.paramsData && app.paramsData.models) || [];
+      var model = null;
+      for (var i = 0; i < models.length; i += 1) if (models[i].rel === rel) model = models[i];
+      if (!model) return h(Empty, { title: '模型数据不在缓存里', hint: '到「参数」视图刷新一次结构化参数表。' });
+      var vram = model.vram;
+      var vramText = vram ? (vram.headroomMib >= 0 ? '余量 +' + vram.headroomMib + ' MiB' : '超出 ' + (-vram.headroomMib) + ' MiB') : '无标定数据';
+      var measured = model.measured || [];
+      return h('div', { style: S.colGap },
+        h('div', { style: S.rowTight },
+          (model.tags || []).map(function (tag) { return h(Tag, { key: tag, label: tag }); }),
+          vram ? h(Badge, { tone: vram.ok ? 'ok' : 'bad', text: vram.ok ? '显存 OK' : '余量不足' }) : h(Badge, { tone: 'idle', text: '显存未标定' })),
+        h('div', { style: S.cardNote }, model.note || '（没有 note）'),
+        h(KV, { items: [
+          { label: 'rel（目录）', value: model.rel },
+          { label: '模型 id', value: model.id },
+          { label: 'alias', value: (model.alias || []).join(' / ') },
+          { label: 'ctx 上限', value: model.ctxTrain ? model.ctxTrain + '（' + Math.round(model.ctxTrain / 1024) + 'K）' : '未知' },
+          { label: '层数', value: model.layers || '未知' },
+          { label: '预计显存', value: vram ? vram.estimateMib + ' MiB（阈值余量 ' + vram.thresholdMib + ' MiB）' : '无标定数据（改完仍需实测）' },
+          { label: '显存余量', value: vramText },
+          { label: '实测速度', value: model.tps ? model.tps + ' t/s（' + (model.tpsOrigin || '-') + '）' : '没有实测记录' },
+          { label: 'MTP 草稿', value: model.mtp && model.mtp.id ? model.mtp.id : '无' },
+        ] }),
+        h('div', { style: S.divider }),
+        h('div', { style: S.cardTitle }, '可调参数（有效值）'),
+        h('div', { style: S.colGap }, (model.tunables || []).map(function (t) {
+          return h('div', { key: t.key, style: S.rowSpace },
+            h('span', { style: { minWidth: 92, fontSize: 11, color: C.faint } }, t.label),
+            h('span', { style: { fontSize: 12, fontFamily: C.mono } }, t.effective === null || t.effective === undefined ? '未设置' : String(t.effective)),
+            t.override ? h(Tag, { label: '本地覆盖' }) : h(Tag, { label: '继承全局' }));
+        })),
+        measured.length
+          ? h('div', null,
+            h('div', { style: S.cardTitle }, '实测记录（n-cpu-moe → t/s）'),
+            h('pre', { style: S.pre }, measured.map(function (m) { return 'n=' + m['n-cpu-moe'] + '  ' + m.tps + ' t/s'; }).join('\n')))
+          : null,
+        h('div', { style: S.rowSpace },
+          h(Btn, { label: '去「参数」视图改它', tone: 'primary', icon: 'sliders', onClick: function () { app.setSelectedModel(model.rel); app.setView('params'); app.closeDrawer(); } }),
+          h(Btn, { label: '选择指南', onClick: function () { app.setView('models'); app.closeDrawer(); app.runAction('guide', '模型选择指南'); } })));
+    }
+
+    function DrawerIni(props) {
+      var state = React.useState({ loading: true, data: null, error: null });
+      var value = state[0];
+      var setValue = state[1];
+      React.useEffect(function () {
+        var alive = true;
+        apiGet('/api/dsh-llamacpp/ini')
+          .then(function (body) { if (alive) setValue({ loading: false, data: body, error: null }); })
+          .catch(function (error) { if (alive) setValue({ loading: false, data: null, error: error }); });
+        return function () { alive = false; };
+      }, []);
+      if (value.loading) return h(LoadingBlock, null);
+      if (value.error) return h(ErrorCard, { title: '读不到生成的 ini', message: value.error, hint: value.error.body && value.error.body.error ? value.error.body.error : null });
+      var data = value.data || {};
+      return h('div', { style: S.colGap },
+        h(KV, { items: [
+          { label: '路径', value: data.path },
+          { label: '大小', value: fmtBytes(data.bytes) },
+          { label: '更新于', value: data.mtimeMs ? new Date(data.mtimeMs).toLocaleString() : '-' },
+          { label: '截断', value: data.truncated ? '是（>256KB）' : '否' },
+        ] }),
+        h('div', { style: S.cardNote }, '这是生成物（GENERATED FILE）：改它没用，改 preset-overrides.json 或面板「参数」视图再点「应用更新」。'),
+        h('pre', { style: Object.assign({}, S.pre, { maxHeight: 520 }) }, data.text || '（空文件）'));
+    }
+
+    // ---------------------------------------------- 参数新鲜度（2026-12-06）
+    /**
+     * 「已保存」≠「已生效」：面板的参数表读 preset-overrides.json，Router 启动时
+     * 只认 models-config.ini；写入后不重建时两边分叉，以前没有任何标记
+     * （现场：面板显示 31、加载用 29）。这里只读 status.params，不触发任何写入。
+     */
+    function FreshnessBanner(props) {
+      var app = props.app;
+      var fresh = app.status && app.status.params;
+      if (!fresh || fresh.stale !== true) return null;
+      var caps = app.caps();
+      var fmt = function (ms) { return ms ? new Date(ms).toLocaleString() : '-'; };
+      var ovr = fmt(fresh.overrides && fresh.overrides.mtimeMs);
+      var ini = fmt(fresh.ini && fresh.ini.mtimeMs);
+      var routerUp = props.routerUp === true;
+      return h(Card, {
+        title: '参数还没生效：ini 未重建',
+        note: fresh.reason || 'preset-overrides.json 比 models-config.ini 新。',
+        right: h(Badge, { tone: 'bad', text: '待重建' }),
+      },
+        h(KV, { items: [
+          { label: 'preset-overrides.json', value: ovr },
+          { label: 'models-config.ini', value: ini },
+          { label: 'Router', value: routerUp ? '运行中 —— 重建后还要重启 Router 才生效' : '未运行 —— 重建后下次启动生效' },
+        ] }),
+        h('div', { style: S.rowSpace },
+          h(GuardBtn, { app: app, action: 'apply', label: '应用更新（--yes）', confirmLabel: '确认写入启动器？', tone: 'danger', disabled: !caps.allowLauncherWrites }),
+          h(Btn, { label: 'ini 变更预览', icon: 'refresh', onClick: function () { app.setView('ops'); app.runAction('ini-diff', 'ini 变更预览'); } }),
+          h('span', { style: S.cardNote }, '重建只改生成物（.bat / ini）；运行中的 Router 不会重读 ini。')));
+    }
+
+    // ---------------------------------------------------------------- 概览
+    function ViewOverview(props) {
+      var app = props.app;
+      var status = app.status;
+      if (!status) {
+        if (app.statusError) return h(ErrorCard, { title: '面板取数失败（宿主路由没响应或返回非 JSON）', message: app.statusError, hint: '8082 / shim 都没起时宿主仍应返回离线状态；这条错误说明路由本身没工作。到「设置 → 数据路由自检」逐条看。', onRetry: app.refreshStatus });
+        return h(LoadingBlock, null);
+      }
+      var caps = app.caps();
+      var shim = status.shim || {};
+      var routerData = app.routerData || null;
+      // active = 真正会服务请求的模型：loaded 优先，其次 sleeping。
+      // ⚠️ sleeping 不是"没加载"：进程还在、权重已释放，下一条请求会唤醒它。
+      // 以前这里只看 loaded，于是休眠期概览会显示"还没加载模型"并劝人手动加载 —— 误导。
+      var activeId = (shim.active && shim.active.id) || (routerData && routerData.activeId) || '';
+      var activeState = shim.activeState || (routerData && routerData.activeState) || (activeId ? 'loaded' : null);
+      var sleepingState = activeState === 'sleeping';
+      var aliases = (shim.active && shim.active.aliases) || (shim.loaded && shim.loaded.aliases) || [];
+      var router = status.router || {};
+      var ports = status.ports || [];
+      // 概览只呈现"可用目标"：已废弃的 4 个脚本不再算进分母（否则永远 1/5，像坏了 4 个）。
+      var availablePorts = ports.filter(function (item) { return item.available !== false; });
+      var deprecatedPorts = ports.filter(function (item) { return item.available === false; });
+      var online = availablePorts.filter(function (item) { return item.listening; }).length;
+      var portDenom = status.portsSummary ? status.portsSummary.available : availablePorts.length;
+      var candidates = shim.candidates || [];
+      var warnings = (status.warnings || []).filter(function (item) {
+        // 已经有可用模型（含 sleeping）时，"没有任何模型驻留"这条提示就过期了。
+        if (activeId && /没有任何模型驻留|没有 loaded 模型/.test(String(item))) return false;
+        return true;
+      });
+      var tone = activeId ? (sleepingState ? 'warn' : 'ok') : router.health === 'ok' ? 'warn' : online > 0 ? 'warn' : 'idle';
+      var badgeText = activeId
+        ? ('router 在线 · ' + truncate(activeId, activeState === 'sleeping' ? 34 : 42) + (sleepingState ? '（睡眠中）' : ''))
+        : router.health === 'ok' ? 'router 在线，没有任何模型驻留（去「服务」加载一个）' : online > 0 ? '有端口在跑，但 8082 无 /health' : '全部离线（先起 Router）';
+
+      return h('div', { style: S.sectionGap },
+        h('div', { style: S.hero },
+          h('div', { style: S.heroRow },
+            h(Badge, { tone: tone, text: badgeText }),
+            h(Tag, { label: 'router /health ' + (router.health || '-') }),
+            shim.reachable ? h(Tag, { label: 'shim 可达' }) : h(Tag, { label: 'shim 离线' }),
+            h('span', { style: S.spacer }),
+            h('span', { style: S.cardNote }, '更新于 ' + fmtTime(status.generatedAt))),
+          h('div', { style: S.heroTitle }, activeId ? (truncate(activeId, 60) + (sleepingState ? '（睡眠中）' : '')) : '当前没有驻留模型'),
+          // ⚠️ 这一条**故意不折进「?」**：它是随状态变化的操作指引（睡眠中 / 有模型 / 无模型三种文案），
+          // 尤其"当前没有驻留模型"时，这句话就是告诉用户下一步点哪里。隐藏它 = 空态没有出路。
+          // 依据 PLAN-v3 §2.4：随值/随状态变化 → 必须常显。
+          h('div', { style: S.heroSub }, sleepingState
+            ? '权重已释放、进程还在；下一条请求会自动唤醒它（实测首字约 +24 s）。想在发请求前就热起来，去「服务」点「唤醒」。'
+            : activeId
+              ? ('alias：' + (aliases.join(' / ') || '（无）'))
+              : 'router 在线时，在「服务」里选一个模型加载；DSH 的 local-auto 每次请求都会重新确认当前模型，会自动跟随。'),
+          h('div', { style: S.rowSpace },
+            h(Metric, { value: online + ' / ' + portDenom, label: '端口在线' }),
+            h(Metric, { value: candidates.length || 0, label: 'router 候选' }),
+            h(Metric, { value: (app.paramsData && app.paramsData.models ? app.paramsData.models.length : '-'), label: 'preset 模型' }),
+            h(Metric, { value: caps.allowLaunch ? '开' : '关', label: 'allowLaunch' }),
+            h(Metric, { value: caps.allowLauncherWrites ? '开' : '关', label: 'allowLauncherWrites' }))),
+
+        h(FreshnessBanner, {
+          app: app,
+          // 只有 8082 在线才算"重建后还要重启"；别的端口（8080/8084/8086）不算。
+          routerUp: ports.some(function (item) { return item.key === 'router' && item.listening; }),
+        }),
+
+        warnings.length
+          ? h(Card, { title: '提示（' + warnings.length + '）', tip: '这些不是错误，是状态不一致时的可读解释。' },
+            h('ul', { style: { margin: 0, paddingLeft: 18, color: C.warn, fontSize: 12 } },
+              warnings.map(function (warning, index) { return h('li', { key: 'w' + index }, warning); })))
+          : null,
+
+        h(Card, { title: '快速操作', tip: '只读命令直接跑；启动服务是新控制台窗口（关窗口即停止）。' },
+          h('div', { style: S.rowSpace },
+            caps.allowLaunch
+              ? h(GuardBtn, { app: app, action: 'launch:router', label: '启动 Router（8082）', confirmLabel: '确认启动（占显存）', tone: 'primary', icon: 'play' })
+              : h(Btn, { label: '启动 Router（需 allowLaunch）', disabled: true, title: 'allowLaunch=false' }),
+            h(Btn, { label: '环境诊断', icon: 'warn', onClick: function () { app.setView('ops'); app.runAction('diagnose', '环境诊断'); } }),
+            h(Btn, { label: '更新预览（--check）', icon: 'refresh', onClick: function () { app.setView('ops'); app.runAction('check', '更新预览'); } }),
+            h(Btn, { label: '应用更新（--yes）', tone: 'danger', disabled: !caps.allowLauncherWrites, title: caps.allowLauncherWrites ? '写启动器仓库（有备份）' : '需要 allowLauncherWrites', onClick: function () { app.setView('ops'); app.armConfirm('apply'); } }),
+            h('a', { href: 'http://127.0.0.1:8082/', target: '_blank', rel: 'noreferrer', style: S.link }, '打开 llama.cpp Web UI ↗'))),
+
+        h(Card, {
+          title: '服务矩阵',
+          note: '点任一卡看详情；「启动」第一次点上膛、3 秒内再点才执行。Router 的模型在「服务」视图里直接切换。',
+          right: h(Btn, { label: '切换 Router 模型', small: true, icon: 'server', onClick: function () { app.setView('services'); } }),
+        },
+          h('div', { style: S.grid3 }, availablePorts.map(function (item) {
+            var isRouter = item.key === 'router';
+            var hereId = isRouter ? activeId : '';
+            var hereSleeping = isRouter && sleepingState;
+            return h('div', {
+              key: item.key,
+              onClick: function () { app.openDrawer({ type: 'service', key: item.key }); },
+              style: Object.assign({}, S.cardFlat, { cursor: 'pointer' }),
+            },
+              h('div', { style: S.rowTight },
+                h('span', { style: Object.assign({}, S.dot, { background: badgeToneColor(item.listening ? 'ok' : 'idle') }) }),
+                h('span', { style: { fontWeight: 600, fontSize: 12 } }, truncate(item.label, 22)),
+                h('span', { style: S.spacer }),
+                h('span', { style: S.mono }, item.port === null ? '-' : item.port)),
+              h('div', { style: S.cardNote }, item.listening ? '在线' : ('离线：' + (item.error || 'closed'))),
+              hereId ? h('div', { style: { fontSize: 11, color: hereSleeping ? C.warn : C.ok } },
+                (hereSleeping ? '睡眠中：' : 'loaded：') + truncate(hereId, 30)) : null);
+          }))),
+
+        h(Card, { title: 'DSH 侧（只读展示）', note: status.dsh && status.dsh.note ? status.dsh.note : '' },
+          h(KV, { items: [
+            { label: 'provider', value: status.dsh && status.dsh.provider },
+            { label: 'model', value: status.dsh && status.dsh.model },
+            { label: 'baseURL', value: status.dsh && status.dsh.baseURL },
+            { label: 'apiKeyEnv', value: status.dsh && status.dsh.apiKeyEnv },
+            { label: 'router /health', value: router.health + '（' + router.source + '）' },
+            { label: 'shim', value: shim.reachable ? ('可达 · ' + shim.url) : ('不可达 · ' + (shim.error || 'unknown')) },
+          ] })));
+    }
+
+    // ---------------------------------------------------------------- 服务
+    function ViewServices(props) {
+      var app = props.app;
+      var status = app.status;
+      if (!status) return app.statusError ? h(ErrorCard, { title: '取不到状态', message: app.statusError, onRetry: app.refreshStatus }) : h(LoadingBlock, null);
+      var caps = app.caps();
+      var ports = status.ports || [];
+      var shim = status.shim || {};
+      var router = status.router || {};
+      var routerData = app.routerData || null;
+      var routerModels = (routerData && routerData.models) || [];
+      // active = 会服务请求的那个：loaded 优先，其次 sleeping。sleeping 也算"有模型"。
+      var activeId = (routerData && routerData.activeId) || (shim.active && shim.active.id) || (routerData && routerData.loadedId) || null;
+      var activeState = (routerData && routerData.activeState) || shim.activeState || (activeId ? 'loaded' : null);
+      var sleepingId = (routerData && routerData.sleepingId) || null;
+      var loadedId = (routerData && routerData.loadedId) || null;
+      var owners = (app.owners && app.owners.owners) || [];
+      var menuTargets = {};
+      ((app.launchMenu && app.launchMenu.targets) || []).forEach(function (target) { menuTargets[target.key] = target; });
+
+      // 可用性口径统一来自宿主（collectStatus.portsSummary / 每行的 available）：
+      // 启动器已收敛为只剩 8082，若按「配置的 5 个端口」算分母，会永远显示 1/5。
+      // available === undefined 视为可用（兼容旧宿主载荷）。
+      var summary = status.portsSummary || null;
+      var availablePorts = ports.filter(function (item) { return item.available !== false; });
+      var deprecatedPorts = ports.filter(function (item) { return item.available === false; });
+      var onlineCount = availablePorts.filter(function (item) { return item.listening; }).length;
+      var denom = summary ? summary.available : availablePorts.length;
+
+      function portOfKey(key) {
+        for (var i = 0; i < ports.length; i += 1) if (ports[i].key === key) return ports[i].port;
+        return null;
+      }
+      function ownerOfKey(key) {
+        var port = portOfKey(key);
+        for (var i = 0; i < owners.length; i += 1) if (owners[i].port === port) return owners[i];
+        return null;
+      }
+
+      var routerCard = h(Card, {
+        title: 'Router 模型管理（8082）',
+        note: (caps.router && caps.router.note) || 'router 模型在这个端口里切换，不需要重启进程。',
+        right: h('div', { style: S.rowTight },
+          activeId
+            ? h(Tag, { label: (activeState === 'sleeping' ? '睡眠中：' : 'loaded：') + truncate(activeId, 28) })
+            : h(Tag, { label: '没有任何模型驻留' }),
+          h(Btn, { label: 'Router 级参数', small: true, icon: 'sliders', title: 'sleep-idle-seconds（写 models-config.bat）', onClick: function () { app.setView('params'); } }),
+          h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: function () { app.loadRouterModels(); app.refreshStatus(); } })),
+      },
+        app.routerError
+          ? h(ErrorCard, {
+            title: '读不到 router 模型列表',
+            message: app.routerError,
+            hint: (routerData && routerData.hint) || ('检查 DSH credentials 里有没有 ' + ((caps.router && caps.router.keyEnv) || 'LOCAL_LLM_8082_API_KEY') + '（面板不会展示 key 的值）。'),
+            onRetry: app.loadRouterModels,
+          })
+          : (routerModels.length
+            ? h('div', { style: S.colGap },
+              h('div', { style: S.rowTight },
+                h(Badge, { tone: router.health === 'ok' ? 'ok' : 'bad', text: '/health ' + (router.health || '-') }),
+                h('span', { style: S.cardNote }, 'key 来源：' + ((routerData && routerData.keySource) || 'none') + '（只用于请求头，不会展示/落盘）'),
+                h('span', { style: S.spacer }),
+                routerData && routerData.loadingId ? h(Badge, { tone: 'warn', text: '加载中：' + truncate(routerData.loadingId, 30) }) : null),
+              h(Table, {
+                columns: [
+                  { label: '模型（router preset id）', flex: 3 },
+                  { label: '状态', flex: 0.7 },
+                  { label: '别名', flex: 2 },
+                  { label: '操作', flex: 1.9 },
+                ],
+                rows: routerModels.map(function (model) {
+                  var busy = app.routerBusy === model.id;
+                  var isLoaded = model.loaded === true || model.status === 'loaded';
+                  var isSleeping = model.sleeping === true || model.status === 'sleeping';
+                  var isLoading = model.loading === true || model.status === 'loading';
+                  var isFailed = model.failed === true;
+                  var isDownloading = model.downloading === true || model.status === 'downloading';
+                  var canLoad = model.canLoad === true;
+                  var canUnload = model.canUnload === true || isLoaded || isSleeping;
+                  var disabled = busy || isLoading || !caps.allowLaunch;
+                  var disabledTitle = caps.allowLaunch ? '' : '需要 allowLaunch';
+                  var badge = isLoaded ? { tone: 'ok', text: '已加载' }
+                    : isSleeping ? { tone: 'warn', text: '睡眠中' }
+                      : isLoading ? { tone: 'warn', text: '加载中' }
+                        : isFailed ? { tone: 'bad', text: '失败' + (model.exitCode === null || model.exitCode === undefined ? '' : ' (' + model.exitCode + ')') }
+                          : { tone: 'idle', text: isDownloading ? '下载中' : (model.status || '未加载') };
+                  // 操作列按状态严格区分：sleeping 永远没有「加载/切换」——
+                  // /models/load 对 sleeping 必然 400 "model is already running"。
+                  var actions = [];
+                  if (isSleeping) {
+                    actions.push(h(Btn, {
+                      label: busy ? '唤醒中…' : '唤醒', small: true, tone: 'primary', disabled: disabled,
+                      title: disabledTitle || '发一条最小请求让它退出睡眠（实测约 24 s）',
+                      onClick: function () { app.routerWakeAction(model.id); },
+                    }));
+                  }
+                  if (canUnload && !isDownloading) {
+                    actions.push(h(Btn, {
+                      label: (busy || isLoading) ? '处理中…' : '卸载', small: true, disabled: disabled, title: disabledTitle,
+                      onClick: function () { app.routerUnloadAction(model.id); },
+                    }));
+                  }
+                  if (canLoad && !isSleeping && !isLoading) {
+                    // ini 落后时，第一次点击只是"上膛"（3 秒内再点一次才真加载），
+                    // 免得把"改了参数但没重建"直接变成一次旧配置加载。
+                    var loadArmed = app.isArmed('router-load:' + model.id);
+                    actions.push(h(Btn, {
+                      label: loadArmed ? '确认按旧配置加载？' : (isFailed ? '重试加载' : '加载 / 切换'),
+                      small: true, tone: loadArmed ? 'danger' : 'primary', disabled: disabled,
+                      title: disabledTitle || (loadArmed
+                        ? 'ini 还没重建：再点一次仍会按旧配置加载'
+                        : '加载新模型会自动换出旧模型（--models-max 1）'),
+                      onClick: function () { app.routerLoadAction(model.id); },
+                    }));
+                  }
+                  if (actions.length === 0) {
+                    actions.push(h('span', { style: S.cardNote }, isLoading ? '处理中…' : (isDownloading ? '下载中（去 8082 页面看）' : '—')));
+                  }
+                  return {
+                    tone: isLoading ? 'warn' : isSleeping ? 'warn' : undefined,
+                    cells: [
+                      h('span', { style: { fontWeight: (isLoaded || isSleeping) ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis' } }, model.id),
+                      h(Badge, { tone: badge.tone, text: badge.text }),
+                      h('span', { style: { fontSize: 11, color: C.faint, overflow: 'hidden', textOverflow: 'ellipsis' } }, (model.aliases || []).join(' / ') || '-'),
+                      h('div', { style: S.rowTight }, actions),
+                    ],
+                  };
+                }),
+              }))
+            : h(Empty, { title: 'router 没有候选模型', hint: 'models-config.ini 为空，或 8082 还没起来。' })));
+
+      return h('div', { style: S.sectionGap },
+        caps.allowLaunch ? routerCard : h(Card, { title: 'Router 模型管理（8082）', note: 'allowLaunch=false：只读状态；要加载/切换模型请在 profile 打开 allowLaunch。' },
+          divOrEmpty(routerModels.length, routerModels)),
+
+        h(Card, {
+          // 分母 = 可用目标（脚本存在），不是配置端口数：启动器收敛后只剩 8082。
+          title: '服务（' + onlineCount + ' / ' + denom + ' 在线）',
+          tip: '在线端口可直接停止（只终止端口/进程名/路径/--port 四项校验通过的 llama-server）；启动仍走脚本自己的窗口。',
+          right: h('div', { style: S.rowTight },
+            h(Btn, { label: app.ownersLoading ? '查询归属…' : '刷新归属', small: true, icon: 'refresh', disabled: app.ownersLoading, onClick: app.loadOwners }),
+            h('a', { href: 'http://127.0.0.1:8082/', target: '_blank', rel: 'noreferrer', style: S.link }, 'Web UI ↗')),
+        },
+          h(Table, {
+            columns: [
+              { label: '服务', flex: 2.2 },
+              { label: '端口', flex: 0.5, align: 'right' },
+              { label: '状态', flex: 0.8 },
+              { label: '模型 / 归属', flex: 2.4 },
+              { label: '操作', flex: 3.1 },
+            ],
+            rows: availablePorts.map(function (item) {
+              var canLaunch = Boolean(caps.allowLaunch);
+              var menu = menuTargets[item.key];
+              var owner = ownerOfKey(item.key);
+              var stopAction = 'stop:' + item.key;
+              var armed = app.isArmed(stopAction);
+              var modelCell;
+              if (item.key === 'router') {
+                modelCell = activeId
+                  ? h('span', { style: { fontSize: 11, color: activeState === 'sleeping' ? C.warn : undefined } },
+                    (activeState === 'sleeping' ? '睡眠中：' : 'loaded：') + truncate(activeId, 34))
+                  : h('span', { style: S.cardNote }, '没有任何模型驻留（可用上方卡片加载）');
+              } else if (menu && menu.entries && menu.entries.length) {
+                modelCell = h('span', { style: { fontSize: 11 } }, '脚本菜单 ' + menu.entries.length + ' 项（选一项直接启动）');
+              } else {
+                modelCell = h('span', { style: S.cardNote }, '单一模型（默认启动）');
+              }
+              return {
+                onClick: function () { app.openDrawer({ type: 'service', key: item.key }); },
+                title: item.label + ' · 点开详情',
+                cells: [
+                  h('span', { style: { fontWeight: 600 } }, item.label),
+                  h('span', { style: S.mono }, item.port === null ? '-' : item.port),
+                  h(Badge, { tone: item.listening ? 'ok' : 'idle', text: item.listening ? '在线' : '离线' }),
+                  h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
+                    modelCell,
+                    owner && owner.verified
+                      ? h('span', { style: { fontSize: 10, color: C.faint } }, 'pid ' + owner.pid + ' · ' + owner.name)
+                      : (item.listening ? h('span', { style: { fontSize: 10, color: C.warn } }, '归属未校验（不提供停止）') : null)),
+                  h('div', { style: S.rowTight, onClick: function (event) { event.stopPropagation(); } },
+                    menu && menu.entries && menu.entries.length
+                      ? h(Btn, { label: '选模型启动', small: true, tone: 'primary', disabled: !canLaunch, title: canLaunch ? '' : '需要 allowLaunch', onClick: function () { app.openDrawer({ type: 'service', key: item.key }); } })
+                      : h(GuardBtn, { app: app, action: 'launch:' + item.key, label: '启动', confirmLabel: '确认启动', tone: 'primary', small: true, disabled: !canLaunch, title: canLaunch ? '' : '需要 allowLaunch: true' }),
+                    owner && owner.verified
+                      ? h(Btn, { label: armed ? '确认停止？' : '停止', small: true, tone: armed ? 'danger' : 'default', disabled: !canLaunch || app.stopBusy === item.key, title: '只终止校验通过的 llama-server（pid ' + owner.pid + '）', onClick: function () { if (armed) { app.clearConfirm(); app.stopServiceAction(item.key); } else { app.armConfirm(stopAction); } } })
+                      : null,
+                    h(Btn, { label: 'Web UI', small: true, onClick: function () { app.runAction('open:webui:' + item.key, '打开 Web UI'); }, icon: 'external' })),
+                ],
+              };
+            }),
+          })),
+
+        // 已废弃目标单独成组，不混在「服务」表里，也不静默消失（用户要知道为什么少了 4 行）。
+        deprecatedPorts.length
+          ? h(Card, {
+            title: '已废弃的启动目标（' + deprecatedPorts.length + '）',
+            tip: '这些启动脚本已不在 launcher/ 里：面板不再启动它们、也不再显示它们的菜单项（宿主的 launch 动作同样会拒绝）。把脚本放回去即自动恢复。',
+          },
+            h('div', { style: S.colGap }, deprecatedPorts.map(function (item) {
+              return h('div', { key: item.key, style: S.rowTight },
+                h(Badge, { tone: 'idle', text: '已废弃' }),
+                h('span', { style: { fontSize: 12, fontWeight: 600 } }, item.label),
+                h('span', { style: S.mono }, String(item.port === null ? '-' : item.port)),
+                h('span', { style: Object.assign({}, S.ellipsis, { fontSize: 11, color: C.faint, maxWidth: 260 }), title: item.bat || '' },
+                  item.bat || ''),
+                h('span', { style: S.spacer }),
+                h(Btn, { label: '启动', small: true, disabled: true, title: '启动脚本不存在，无法启动' }),
+                h(Btn, { label: '选模型启动', small: true, disabled: true, title: '启动脚本不存在，菜单项已失效' }));
+            })))
+          : null,
+
+        h('div', { style: S.grid2 },
+          h(Card, { title: 'Router', note: router.note || '' },
+            h(KV, { items: [
+              { label: 'base', value: router.base },
+              { label: '/health', value: router.health + '（HTTP ' + (router.status || 0) + '）' },
+              { label: 'error', value: router.error },
+              { label: 'active', value: activeId ? (activeId + '（' + activeState + '）') : '（没有任何模型驻留）' },
+              { label: 'loaded', value: loadedId || '（无；sleeping 不算 loaded）' },
+              { label: 'sleeping', value: sleepingId || '（无）' },
+              { label: '候选数', value: routerModels.length || (shim.candidates || []).length },
+              { label: 'upstreamReachable', value: shim.reachable ? String(shim.upstreamReachable) : 'shim 离线' },
+              { label: 'probeError', value: shim.probeError },
+            ] })),
+          h(Card, { title: 'shim 状态（只读）', tip: 'shim 8090 是 DSH 的 local-auto 入口：它每次请求都会重新确认当前模型（含休眠），模型换掉后自动跟随。' },
+            h(KV, { items: [
+              { label: 'shim', value: shim.reachable ? ('可达 · ' + shim.url) : ('不可达 · ' + (shim.error || 'unknown')) },
+              { label: 'policy', value: shim.policy || '（旧版 shim，无此字段）' },
+              { label: 'activeState', value: shim.activeState || '（旧版 shim，无此字段）' },
+              { label: 'active', value: shim.active && shim.active.id ? shim.active.id : '（无）' },
+              { label: 'loaded', value: shim.loaded && shim.loaded.id ? shim.loaded.id : '（无）' },
+              { label: 'sleeping', value: (shim.sleeping || []).map(function (item) { return item.id; }).join(' / ') || '（无）' },
+              { label: '候选', value: (shim.candidates || []).length },
+              { label: 'startupProbe.ok', value: shim.startupProbe ? String(shim.startupProbe.ok) : '-' },
+              { label: 'keySource', value: shim.startupProbe ? shim.startupProbe.keySource : '-' },
+              { label: '凭据等待', value: shim.credentials ? (shim.credentials.waitMs + ' ms / ready ' + shim.credentials.readyAfterMs + ' ms') : '-' },
+            ] }))));
+    }
+
+    /** allowLaunch=false 时的占位（复用 Empty，避免在 JSX 里塞条件）。 */
+    function divOrEmpty(count, models) {
+      if (count) {
+        return h('div', { style: S.rowSpace }, models.map(function (model) {
+          return h(Tag, { key: model.id, label: model.id + ' · ' + model.status });
+        }));
+      }
+      return h(Empty, { title: '模型列表被能力开关隐藏', hint: 'allowLaunch=false 时面板不主动调用 router 管理端点。' });
+    }
+
+    // ---------------------------------------------------------------- 模型
+    function ViewModels(props) {
+      var app = props.app;
+      var data = app.paramsData;
+      var searchState = React.useState('');
+      var search = searchState[0];
+      var setSearch = searchState[1];
+      var filterState = React.useState('全部');
+      var filter = filterState[0];
+      var setFilter = filterState[1];
+      var sortState = React.useState('vram');
+      var sort = sortState[0];
+      var setSort = sortState[1];
+
+      if (app.paramsError) {
+        return h(ErrorCard, { title: '读不到结构化参数表（--params-preview --json）', message: app.paramsError, hint: '可能是启动器入口/python 不对，或 preset-overrides.json 不存在。到「设置 → 数据路由自检」看 params-json 那条。', onRetry: app.loadParams });
+      }
+      if (!data) return h(LoadingBlock, { hint: '正在跑 llama_hub.py --params-preview --json…' });
+
+      var models = data.models || [];
+      var criteria = data.criteria || {};
+      function ctxOf(model) {
+        var tunables = model.tunables || [];
+        for (var i = 0; i < tunables.length; i += 1) if (tunables[i].key === 'ctx-size') return tunables[i].effective;
+        return null;
+      }
+      function tunableOf(model, key) {
+        var tunables = model.tunables || [];
+        for (var i = 0; i < tunables.length; i += 1) if (tunables[i].key === key) return tunables[i];
+        return null;
+      }
+      var filtered = models.filter(function (model) {
+        var text = (model.id + ' ' + model.rel + ' ' + (model.note || '') + ' ' + (model.tags || []).join(' ')).toLowerCase();
+        if (search && text.indexOf(search.toLowerCase()) < 0) return false;
+        if (filter === '全部') return true;
+        if (filter === '超预算') return Boolean(model.vram && !model.vram.ok);
+        if (filter === '有草稿') return Boolean(model.mtp && model.mtp.id);
+        return (model.tags || []).indexOf(filter) >= 0;
+      });
+      filtered = filtered.slice().sort(function (a, b) {
+        if (sort === 'name') return String(a.id).localeCompare(String(b.id));
+        if (sort === 'ctx') return (Number(ctxOf(b)) || 0) - (Number(ctxOf(a)) || 0);
+        if (sort === 'vram') {
+          var av = a.vram ? a.vram.headroomMib : -99999;
+          var bv = b.vram ? b.vram.headroomMib : -99999;
+          return bv - av;
+        }
+        if (sort === 'tps') return (b.tps || 0) - (a.tps || 0);
+        return 0;
+      });
+
+      return h('div', { style: S.sectionGap },
+        h('div', { style: S.rowSpace },
+          h(TextInput, { value: search, onChange: setSearch, placeholder: '搜索模型 id / 目录 / 用途…', style: { flex: '1 1 220px', maxWidth: 320 } }),
+          ['全部', 'MoE', 'IMG', 'MTP', 'NoTools', '有草稿', '超预算'].map(function (name) {
+            return h(Chip, { key: name, label: name, active: filter === name, onClick: function () { setFilter(name); } });
+          }),
+          h('span', { style: S.spacer }),
+          h(Select, {
+            value: sort,
+            onChange: setSort,
+            options: [
+              { value: 'vram', label: '按显存余量' },
+              { value: 'ctx', label: '按名称' },
+              { value: 'tps', label: '按实测 t/s' },
+              { value: 'name', label: '按 id' },
+            ],
+          })),
+        h(Card, {
+          title: 'preset 模型（' + filtered.length + ' / ' + models.length + '）',
+          tip: '来源：llama_hub.py --params-preview --json（同一个 vram_verdict 实现）。点行看详情。',
+          right: h('div', { style: S.rowTight },
+            h(Btn, { label: '选择指南', small: true, onClick: function () { app.runAction('guide', '模型选择指南'); } }),
+            h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: function () { app.loadParams(true); } })),
+        },
+          h(Table, {
+            columns: [
+              { label: '模型', flex: 3 },
+              { label: 'ctx', flex: 0.8, align: 'right' },
+              { label: 'n', flex: 0.5, align: 'right' },
+              { label: 'KV', flex: 0.8 },
+              { label: 'batch', flex: 0.7, align: 'right' },
+              { label: '显存余量', flex: 1.1, align: 'right' },
+              { label: 't/s', flex: 0.7, align: 'right' },
+              { label: '标签', flex: 1.2 },
+            ],
+            emptyTitle: '没有匹配的模型',
+            emptyHint: '换个筛选条件，或点「刷新」重跑结构化参数表。',
+            rows: filtered.map(function (model) {
+              var vram = model.vram;
+              var vramTone = vram ? (vram.ok ? 'ok' : 'bad') : 'idle';
+              var vramText = vram ? (vram.headroomMib >= 0 ? '+' + vram.headroomMib + ' MiB' : vram.headroomMib + ' MiB') : '未标定';
+              var n = tunableOf(model, 'n-cpu-moe');
+              var kv = tunableOf(model, 'cache-type-k');
+              var batch = tunableOf(model, 'batch-size');
+              return {
+                onClick: function () { app.openDrawer({ type: 'model', rel: model.rel }); },
+                title: model.id + ' · 点开详情',
+                tone: vram && !vram.ok ? 'warn' : undefined,
+                cells: [
+                  h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
+                    h('span', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' } }, model.id),
+                    h('span', { style: { fontSize: 11, color: C.faint, overflow: 'hidden', textOverflow: 'ellipsis' } }, truncate(model.note || model.rel, 64))),
+                  h('span', { style: S.mono }, ctxOf(model) === null ? '-' : ctxOf(model)),
+                  h('span', { style: S.mono }, n && n.effective !== null && n.effective !== undefined ? n.effective : '-'),
+                  h('span', { style: S.mono }, kv && kv.effective ? kv.effective : '-'),
+                  h('span', { style: S.mono }, batch && batch.effective ? batch.effective : '-'),
+                  h(Badge, { tone: vramTone, text: vramText }),
+                  h('span', { style: S.mono }, model.tps ? model.tps : '-'),
+                  h('div', { style: S.rowTight }, (model.tags || []).map(function (tag) { return h(Tag, { key: tag, label: tag }); })),
+                ],
+              };
+            }),
+          }),
+          h('div', { style: S.cardNote }, '判据：稳定解码 ≥ ' + (criteria.minTps || '-') + ' t/s，显存余量 > ' + (criteria.minHeadroomMib ? (criteria.minHeadroomMib / 1024).toFixed(1) + ' GB' : '-') + '（来自启动器）。「超预算」= vram.ok=false。')),
+        h(Card, { title: '候选模型（router 视角，来自 shim）', tip: '这些是 router 当前暴露的 id；与上方 preset 模型是两套命名，切换模型在 8082 页面。' },
+          (app.status && app.status.shim && app.status.shim.candidates && app.status.shim.candidates.length)
+            ? h('div', { style: S.rowSpace }, app.status.shim.candidates.map(function (item) {
+              return h(Tag, { key: item.id, label: item.id + (item.status === 'loaded' ? ' ●' : ''), style: item.status === 'loaded' ? { border: '1px solid ' + C.ok, color: C.ok } : {} });
+            }))
+            : h('div', { style: S.cardNote }, 'shim 离线或没有候选。')));
+    }
+
+    // ---------------------------------------------------------------- 参数
+    // ------------------------------------------- Router 级参数（models-config.bat）
+    /**
+     * `--sleep-idle-seconds` 只能写在 models-config.bat（Router 的 CLI 参数优先级高于
+     * ini 段）。这里只做三件事：展示、预检、两段式写入。
+     * 校验/备份/字节级改写全在启动器（llama_hub.py --router-plan/--router-set）。
+     * 注：`--load-mode` 已下沉到 preset 的 `[*]` 段，不在本卡片范围内。
+     */
+    function RouterKnobsCard(props) {
+      var app = props.app;
+      var caps = app.caps();
+      var allowWrite = Boolean(caps.allowLauncherWrites);
+      var dataState = React.useState(null);
+      var data = dataState[0];
+      var setData = dataState[1];
+      var errState = React.useState(null);
+      var loadError = errState[0];
+      var setLoadError = errState[1];
+      var loadingState = React.useState(true);
+      var loading = loadingState[0];
+      var setLoading = loadingState[1];
+      var editState = React.useState({});
+      var edits = editState[0];
+      var setEdits = editState[1];
+      var planState = React.useState(null);
+      var plan = planState[0];
+      var setPlan = planState[1];
+      var busyState = React.useState(false);
+      var busy = busyState[0];
+      var setBusy = busyState[1];
+      var doneState = React.useState(null);
+      var done = doneState[0];
+      var setDone = doneState[1];
+
+      function load() {
+        setLoading(true);
+        apiGetSoft('/api/dsh-llamacpp/router-knob').then(function (body) {
+          if (!body || body.ok !== true) {
+            setLoadError((body && (body.error || body.code)) || '读不到 Router 级参数');
+            setData(null);
+          } else {
+            setData(body);
+            setLoadError(null);
+          }
+          setLoading(false);
+        });
+      }
+      React.useEffect(function () { load(); }, []);
+
+      function valueOf(knob) {
+        if (Object.prototype.hasOwnProperty.call(edits, knob.key)) return edits[knob.key];
+        return knob.value === null || knob.value === undefined ? '' : String(knob.value);
+      }
+      function setEdit(key, value) {
+        var next = {};
+        for (var k in edits) next[k] = edits[k];
+        next[key] = value;
+        setEdits(next);
+        setPlan(null);
+        setDone(null);
+      }
+      function preflight(knob) {
+        setBusy(true);
+        setDone(null);
+        var value = String(valueOf(knob));
+        apiPostSoft('/api/dsh-llamacpp/router-knob/plan', { key: knob.key, value: value })
+          .then(function (body) {
+            setPlan({
+              key: knob.key, value: value, plan: body.plan, token: body.token,
+              expiresAt: body.expiresAt, sha: body.batSha256, hint: body.hint, error: null,
+            });
+          })
+          .catch(function (error) {
+            setPlan({ key: knob.key, value: value, error: errText(error), body: error.body || null, plan: null });
+          })
+          .then(function () { setBusy(false); });
+      }
+      function write() {
+        if (!plan || plan.error || !plan.token) return;
+        setBusy(true);
+        apiPostSoft('/api/dsh-llamacpp/router-knob/apply', {
+          key: plan.key,
+          value: plan.value,
+          confirm: { token: plan.token, expiresAt: plan.expiresAt, sha: plan.sha },
+        })
+          .then(function (body) {
+            setDone({ ok: true, body: body });
+            setPlan(null);
+            setEdits({});
+            load();
+          })
+          .catch(function (error) {
+            setDone({ ok: false, error: errText(error), body: error.body || null });
+          })
+          .then(function () { setBusy(false); });
+      }
+
+      if (loading && !data) return h(Card, { title: 'Router 级参数（models-config.bat）' }, h(LoadingBlock, { hint: '读 llama_hub.py --router-params --json…' }));
+      if (loadError) {
+        return h(Card, { title: 'Router 级参数（models-config.bat）' },
+          h(ErrorCard, {
+            title: '读不到 Router 级参数',
+            message: loadError,
+            hint: '这是只读接口，失败一般是启动器根/python 不对。到「设置 → 数据路由自检」看 router-knob 那条。',
+            onRetry: load,
+          }));
+      }
+      var knobs = (data && data.knobs) || [];
+      if (!knobs.length) {
+        return h(Card, { title: 'Router 级参数（models-config.bat）' }, h(Empty, { title: '启动器没有报告任何 Router 级参数', hint: '确认 llama_hub.py 的版本支持 --router-params。' }));
+      }
+      var planWarnings = (plan && plan.plan && plan.plan.warnings) || [];
+      var planBody = (plan && plan.body) || null;
+      var planErrorHint = (planBody && planBody.hint) || null;
+
+      return h(Card, {
+        title: 'Router 级参数（models-config.bat）',
+        note: (data.note || '') + (allowWrite ? '' : ' 当前 allowLauncherWrites=false：只能预检，写入会 403。'),
+        right: h(Btn, { label: loading ? '读取中…' : '重新读取', small: true, icon: 'refresh', disabled: loading, onClick: load }),
+      },
+        h('div', { style: S.colGap },
+          knobs.map(function (knob) {
+            var value = valueOf(knob);
+            var isChoice = String(knob.kind || '').indexOf('choice:') === 0;
+            var options = isChoice ? knob.kind.slice(7).split(',') : [];
+            var isSleepIdle = knob.key === 'sleep-idle-seconds';
+            var numValue = Number(value);
+            var warnText = null;
+            if (isSleepIdle && value === '-1') warnText = '模型常驻：RAM 约 29.5 GiB 工作集 / 45.8 GiB 提交（实测）。';
+            else if (isSleepIdle && value === '0') warnText = '0 非法：llama.cpp 会拒绝启动（cannot be 0 or less than -1）。预检会直接拒绝。';
+            else if (!isChoice && knob.key === 'load-mode' && value === 'mmap') warnText = '实测 prefill 897 → 242 t/s（−73%），只在内存不足时用。';
+            return h('div', { key: knob.key, style: Object.assign({}, S.cardFlat, { gap: 6 }) },
+              h('div', { style: S.rowTight },
+                h('span', { style: { fontWeight: 600, fontSize: 12 } }, knob.label || knob.key),
+                h('span', { style: S.mono }, knob.key),
+                h('span', { style: S.spacer }),
+                h('span', { style: S.cardNote }, '当前：' + (knob.value === null ? '未设置' : knob.value))),
+              h('div', { style: S.rowTight },
+                isChoice
+                  ? h(Seg, {
+                    value: value,
+                    options: options.map(function (option) { return { value: option, label: option }; }),
+                    onChange: function (next) { setEdit(knob.key, next); },
+                  })
+                  : h(TextInput, {
+                    type: 'number', value: value, disabled: busy, style: { maxWidth: 140 },
+                    onChange: function (next) { setEdit(knob.key, next); },
+                  }),
+                isSleepIdle
+                  ? h('span', { style: S.rowTight },
+                    [['-1', '常驻'], ['900', '15min'], ['1800', '30min'], ['3600', '1h']].map(function (pair) {
+                      var presetValue = pair[0];
+                      return h(Btn, {
+                        key: 'preset-' + presetValue, label: pair[1], small: true, disabled: busy,
+                        tone: value === presetValue ? 'primary' : 'default',
+                        onClick: function () { setEdit(knob.key, presetValue); },
+                      });
+                    }))
+                  : null),
+              warnText ? h('div', { style: { fontSize: 11, color: C.warn } }, '⚠ ' + warnText) : null,
+              h('div', { style: { fontSize: 11, color: C.faint } }, knob.help || ''),
+              h('div', { style: S.rowTight },
+                h(Btn, {
+                  label: busy ? '预检中…' : '预检', small: true, disabled: busy,
+                  onClick: function () { preflight(knob); },
+                }),
+                h(Btn, {
+                  label: '确认写入', small: true, tone: 'danger',
+                  disabled: busy || !allowWrite || !(plan && plan.key === knob.key && plan.token),
+                  title: allowWrite ? '先预检，再写入（会备份 models-config.bat）' : '需要 allowLauncherWrites',
+                  onClick: write,
+                }),
+                h('span', { style: S.cardNote }, '改完必须重启 Router 才生效')));
+          }),
+
+          plan && plan.error
+            ? h('div', { style: { fontSize: 12, color: C.bad } },
+              '预检失败：' + plan.error + (planErrorHint ? '（' + planErrorHint + '）' : ''))
+            : null,
+
+          plan && plan.plan
+            ? h('div', { style: Object.assign({}, S.cardFlat, { gap: 4 }) },
+              h('div', { style: S.rowTight },
+                h(Badge, { tone: plan.plan.changed ? 'warn' : 'idle', text: plan.plan.changed ? '将改变' : '值未变' }),
+                h('span', { style: { fontSize: 12 } },
+                  (plan.plan.label || plan.key) + '：' + (plan.plan.old === null ? '未设置' : plan.plan.old) + ' → ' + plan.plan.new)),
+              planWarnings.length
+                ? h('ul', { style: { margin: 0, paddingLeft: 18, color: C.warn, fontSize: 11 } },
+                  planWarnings.map(function (warning, index) { return h('li', { key: 'pw' + index }, warning); }))
+                : null,
+              h('div', { style: { fontSize: 11, color: C.faint } },
+                '令牌有效期至 ' + fmtTime(new Date(plan.expiresAt).toISOString()) + '；写入前若 models-config.bat 被改过，令牌会失效。'))
+            : null,
+
+          done
+            ? (done.ok
+              ? h('div', { style: { fontSize: 12, color: C.ok } },
+                (done.body && done.body.wrote ? '已写入 models-config.bat（旧文件已备份）。' : '文件内容未变，没有写盘。')
+                + ' 必须重启 Router 才生效：',
+                h(Btn, { label: '去「服务」重启 Router', small: true, onClick: function () { app.setView('services'); } }))
+              : h('div', { style: { fontSize: 12, color: C.bad } },
+                '写入失败：' + done.error + ((done.body && done.body.hint) ? '（' + done.body.hint + '）' : '')))
+            : null));
+    }
+
+    function ViewParams(props) {
+      var app = props.app;
+      var data = app.paramsData;
+      var selState = React.useState('');
+      var sel = selState[0];
+      var setSel = selState[1];
+      var editState = React.useState({});
+      var edits = editState[0];
+      var setEdits = editState[1];
+      var planState = React.useState(null);
+      var plan = planState[0];
+      var setPlan = planState[1];
+      var busyState = React.useState(false);
+      var busy = busyState[0];
+      var setBusy = busyState[1];
+
+      React.useEffect(function () { if (!data) app.loadParams(); }, []);
+      React.useEffect(function () {
+        if (!sel && data && data.models && data.models.length) setSel(app.selectedModel || data.models[0].rel);
+      }, [data]);
+
+      if (app.paramsError) return h(ErrorCard, { title: '读不到结构化参数表', message: app.paramsError, onRetry: function () { app.loadParams(true); } });
+      if (!data) return h(LoadingBlock, { hint: '正在加载 --params-preview --json…' });
+      var models = data.models || [];
+      var caps = app.caps();
+      var allowWrite = Boolean(caps.allowLauncherWrites);
+      var model = null;
+      for (var i = 0; i < models.length; i += 1) if (models[i].rel === sel) model = models[i];
+      if (!model && models.length) model = models[0];
+
+      function resetFor(rel) {
+        app.setSelectedModel(rel);
+        setSel(rel);
+        setEdits({});
+        setPlan(null);
+      }
+      function valueOf(tunable) {
+        if (Object.prototype.hasOwnProperty.call(edits, tunable.key)) return edits[tunable.key];
+        return tunable.effective === null || tunable.effective === undefined ? '' : String(tunable.effective);
+      }
+      function setEdit(key, value) {
+        var next = {};
+        for (var k in edits) next[k] = edits[k];
+        next[key] = value;
+        setEdits(next);
+        setPlan(null);
+      }
+      // 启动器的硬安全红线（MTP/np、MoE 卸载）：默认拒绝写入；只有显式「越线预检」才带 --allow-unsafe。
+      var SAFETY_CODES = ['mtp_safety_conflict', 'parallel_mtp_conflict', 'moe_safety_conflict'];
+      function isSafetyCode(code) { return SAFETY_CODES.indexOf(String(code || '')) >= 0; }
+      function tunableByKey(key) {
+        for (var i = 0; i < tunables.length; i += 1) if (tunables[i].key === key) return tunables[i];
+        return null;
+      }
+      function preflight(tunable, unset, unsafe) {
+        if (!model) return;
+        setBusy(true);
+        var value = unset ? '' : String(valueOf(tunable)).trim();
+        var overLine = unsafe === true;
+        apiPostSoft('/api/dsh-llamacpp/param/plan', {
+          rel: model.rel, key: tunable.key, value: value, unset: Boolean(unset), unsafe: overLine,
+        })
+          .then(function (body) {
+            setPlan({
+              rel: model.rel, key: tunable.key, unset: Boolean(unset), value: body.plan.new,
+              unsafe: body.unsafe === true || (body.plan && body.plan.unsafe === true),
+              plan: body.plan, token: body.token, expiresAt: body.expiresAt, sha: body.overridesSha256, error: null,
+            });
+          })
+          .catch(function (error) {
+            setPlan({
+              rel: model.rel, key: tunable.key, unset: Boolean(unset), unsafe: overLine,
+              error: errText(error), body: error.body || null, plan: null,
+            });
+          })
+          .then(function () { setBusy(false); });
+      }
+      function writePlan(withRebuild) {
+        if (!plan || plan.error || !plan.token) return;
+        setBusy(true);
+        apiPostSoft('/api/dsh-llamacpp/param/apply', {
+          rel: plan.rel, key: plan.key, value: plan.value, unset: plan.unset, unsafe: plan.unsafe === true,
+          rebuild: withRebuild === true,
+          confirm: { token: plan.token, expiresAt: plan.expiresAt, sha: plan.sha },
+        })
+          .then(function (body) {
+            // 写入只落 preset-overrides.json；pendingRebuild 由宿主按 ini 新鲜度算好。
+            // rebuild:true 时宿主还会顺手重建；成功 → applied:true，失败 → 已回滚（catch 分支）。
+            var pending = body && body.pendingRebuild === true;
+            var applied = body && body.applied === true;
+            app.toast((plan.unset ? '已清除覆盖：' : '已写入：') + plan.key
+              + (applied ? '，已重建并生效（重启 Router 后读到新 ini）。' : '。')
+              + (pending ? '仍需「应用更新（--yes）」重建，Router 现在用的还是旧 ini。' : ''),
+            applied ? 'ok' : (pending ? 'warn' : 'ok'));
+            var next = {};
+            for (var k in edits) if (k !== plan.key) next[k] = edits[k];
+            setEdits(next);
+            setPlan(null);
+            app.loadParams(true);
+            if (app.refreshStatus) app.refreshStatus();
+          })
+          .catch(function (error) {
+            var body = (error && error.body) || {};
+            // 阶段 3：重建失败 = 已自动回滚。红字说清楚"参数没变"，并给出重建输出末尾。
+            if (String(body.code || '').indexOf('rebuild_failed') === 0) {
+              var rolledBack = body.rolledBack === true;
+              var tail = body.rebuild && body.rebuild.tail ? String(body.rebuild.tail) : '';
+              setPlan({
+                rel: plan.rel, key: plan.key, unset: plan.unset, plan: plan.plan, token: null,
+                phase: 'rebuild',
+                error: (rolledBack
+                  ? '修改失败：重建没有成功，参数已自动回滚到修改前（原值未变）。'
+                  : '修改失败，且回滚 preset-overrides.json 也失败 —— 请用启动器备份手动恢复。')
+                  + '\n' + (body.error || errText(error))
+                  + (tail ? '\n\n── 重建输出（末尾）──\n' + tail : ''),
+                hint: rolledBack
+                  ? ((body.rollback && body.rollback.forensic)
+                    ? '回滚前的那版已另存：' + String(body.rollback.forensic).split('\\').pop() + '（仅供追查，不影响当前参数）'
+                    : (body.hint || null))
+                  : '现在 overrides 是新值、ini 是旧值：先别加载模型，用最新备份恢复后再重建。',
+                body: body,
+              });
+              app.toast(rolledBack ? '修改失败：已回滚，参数保持原值' : '修改失败且回滚失败！', 'bad');
+              if (app.refreshStatus) app.refreshStatus();
+              return;
+            }
+            setPlan({
+              rel: plan.rel, key: plan.key, unset: plan.unset, error: errText(error),
+              body: body, plan: plan.plan, token: null, phase: 'write',
+            });
+            app.toast('写入被拒绝：' + errText(error), 'bad');
+          })
+          .then(function () { setBusy(false); });
+      }
+
+      var tunables = (model && model.tunables) || [];
+      var vram = model && model.vram;
+      return h('div', { style: S.sectionGap },
+        // Router 级参数放在最前：它们是"空闲多久休眠 / 怎么加载权重"的总开关，
+        // 影响下面每个模型的表现，所以先看见。
+        h(RouterKnobsCard, { app: app }),
+        h(FreshnessBanner, {
+          app: app,
+          routerUp: !!((app.status && app.status.ports) || []).some(function (item) { return item.key === 'router' && item.listening; }),
+        }),
+        h('div', { style: S.grid2 },
+          h(Card, { title: '模型（' + models.length + '）', tip: '数据来自 --params-preview --json；点一个开始调参。', right: h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: function () { app.loadParams(true); } }) },
+            h('div', { style: Object.assign({}, S.scrollBox, { maxHeight: 520 }, S.colGap) }, models.map(function (item) {
+              var active = model && item.rel === model.rel;
+              return h('div', {
+                key: item.rel,
+                onClick: function () { resetFor(item.rel); },
+                style: Object.assign({}, S.listItem, active ? S.listItemActive : {}),
+              },
+                h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 } },
+                  h('span', { style: Object.assign({}, S.ellipsis, { fontSize: 12, fontWeight: active ? 600 : 400 }) }, item.id),
+                  h('span', { style: Object.assign({}, S.ellipsis, { fontSize: 11, color: C.faint }) }, truncate(item.note || item.rel, 40))),
+                item.vram ? h(Badge, { tone: item.vram.ok ? 'ok' : 'bad', text: item.vram.ok ? 'OK' : '超预算' }) : h(Badge, { tone: 'idle', text: '未标定' }));
+            }))),
+
+          model
+            ? h(Card, {
+              title: truncate(model.id, 44),
+              note: model.note || '',
+              right: h('div', { style: S.rowTight },
+                vram ? h(Badge, { tone: vram.ok ? 'ok' : 'bad', text: vram.ok ? ('余量 +' + vram.headroomMib + ' MiB') : ('超出 ' + (-vram.headroomMib) + ' MiB') }) : h(Badge, { tone: 'idle', text: '显存未标定' }),
+                model.tps ? h(Tag, { label: model.tps + ' t/s' }) : null),
+            },
+              h('div', { style: S.cardNote }, allowWrite
+                ? '改值 →「预检」（只校验、不写）→「写入并重建」（5 分钟令牌 + 文件 sha 守卫；重建失败自动回滚参数）→ 重启 Router 生效。校验全在启动器里。'
+                : '写入需要 allowLauncherWrites: true（与「应用更新」共用开关）；现在只能预检（--param-plan 不写任何文件）。'),
+              tunables.length
+                ? h('div', { style: S.colGap }, tunables.map(function (tunable) {
+                  var current = tunable.effective;
+                  var value = valueOf(tunable);
+                  var changed = String(value) !== String(current === null || current === undefined ? '' : current);
+                  var control;
+                  if (tunable.kind === 'kv') {
+                    control = h(Seg, {
+                      options: (tunable.kvOptions || []).map(function (option) { return { value: option, label: option }; }),
+                      value: value,
+                      onChange: function (next) { setEdit(tunable.key, next); },
+                    });
+                  } else {
+                    control = h(TextInput, {
+                      type: 'number',
+                      value: value,
+                      min: tunable.limits ? tunable.limits.min : undefined,
+                      max: tunable.limits ? tunable.limits.max : undefined,
+                      onChange: function (next) { setEdit(tunable.key, next); },
+                      style: { width: 120 },
+                    });
+                  }
+                  return h('div', { key: tunable.key, style: Object.assign({}, S.cardFlat, { gap: 6 }) },
+                    h('div', { style: S.rowSpace },
+                      h('span', { style: { fontSize: 12, fontWeight: 600, minWidth: 96 } }, tunable.label),
+                      h('span', { style: S.mono }, tunable.key),
+                      h('span', { style: S.spacer }),
+                      tunable.override ? h(Tag, { label: '本地覆盖' }) : h(Tag, { label: '继承全局' })),
+                    h('div', { style: S.rowSpace },
+                      control,
+                      h('span', { style: S.cardNote }, '当前 ' + (current === null || current === undefined ? '未设置' : String(current))
+                        + (tunable.limits ? ' · 范围 ' + tunable.limits.min + '–' + tunable.limits.max : ' · 可选 ' + (tunable.kvOptions || []).join(' / '))),
+                      h('span', { style: S.spacer }),
+                      h(Btn, { label: '预检', small: true, tone: changed ? 'primary' : 'default', disabled: busy, onClick: function () { preflight(tunable, false); } }),
+                      tunable.override
+                        ? h(Btn, { label: '清除覆盖', small: true, disabled: busy, onClick: function () { preflight(tunable, true); } })
+                        : null));
+                }))
+                : h(Empty, { title: '这个模型没有可调项', hint: '启动器的 TUNABLE 列表为空或解析失败。' }),
+
+              plan
+                ? (plan.error
+                  ? (plan.phase === 'rebuild'
+                    ? h(ErrorCard, {
+                      // 阶段 3：重建失败的专用红卡。回滚成功 = 参数没变（可以放心）；
+                      // 回滚成功但"用原值重建"也失败 = 生成物状态未知（要核对）；
+                      // 回滚失败 = 必须人工恢复（最坏情况，必须说得足够清楚）。
+                      title: plan.body && plan.body.code === 'rebuild_failed_recovery_failed'
+                        ? '修改失败：参数已回滚，但生成物需核对'
+                        : (plan.body && plan.body.rolledBack === true
+                          ? '修改失败：已自动回滚（参数保持原值）'
+                          : '修改失败：回滚也失败（需要手动恢复）'),
+                      message: plan.error,
+                      hint: plan.hint,
+                    })
+                    : h(ErrorCard, {
+                      title: '预检被拒绝（' + plan.key + '）',
+                      message: plan.error,
+                      hint: plan.body && plan.body.hint ? plan.body.hint : null,
+                      detail: isSafetyCode(plan.body && plan.body.code) && !plan.unsafe
+                        ? '这是启动器里写死的安全红线（本机实测过绿屏/越界）。确实要改就必须显式越线：'
+                          + '越线后写入会带上 --allow-unsafe，并在计划里留下醒目警告。'
+                        : null,
+                      retryLabel: '重试',
+                      retryTitle: '再跑一次预检',
+                      // 2026-12-06：删掉「越过红线，重新预检」那条路径。
+                      // 启动器 _refuse() 现在只追加 warning、不再返回错误，所以 mtp_safety_conflict 这类
+                      // code 永远不会出现，那个按钮是死 UI；带 --allow-unsafe 也已无行为差异。
+                      // 红线改由「红色常显块 + 连点两次确认」承接（见下方写入按钮）。
+                      onRetry: function () { preflight(tunableByKey(plan.key) || { key: plan.key }, plan.unset); },
+                    }))
+                  : h('div', { style: Object.assign({}, S.cardFlat, { border: '1px solid ' + C.brand, background: C.brandSoft2 }) },
+                    h('div', { style: S.rowSpace },
+                      h('span', { style: { fontWeight: 600 } }, '预检结果：' + plan.plan.label),
+                      h(Badge, { tone: 'brand', text: plan.unset ? '清除覆盖' : (String(plan.plan.old) + ' → ' + String(plan.plan.new)) }),
+                      plan.unsafe || plan.plan.unsafe ? h(Badge, { tone: 'bad', text: '已越安全红线' }) : null,
+                      (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; })
+                        ? h(Badge, { tone: 'bad', text: '含安全红线' }) : null,
+                      plan.plan.changed ? h(Tag, { label: '有变化' }) : h(Tag, { label: '与当前相同' })),
+                    h(KV, { items: [
+                      { label: '生效值', value: plan.plan.unset ? ('回退全局：' + String(plan.plan.effective === null ? '未设置' : plan.plan.effective)) : String(plan.plan.new) },
+                      { label: '预计显存', value: plan.plan.vram ? (plan.plan.vram.estimateMib + ' MiB · 余量 ' + plan.plan.vram.headroomMib + ' MiB' + (plan.plan.vram.ok ? '' : '（低于阈值）')) : '无标定数据' },
+                      { label: '名称同步', value: plan.plan.idChange ? (plan.plan.idChange.old + ' → ' + plan.plan.idChange.new) : '不需要' },
+                      { label: '令牌', value: truncate(String(plan.token || ''), 16) + ' · ' + Math.max(0, Math.round((plan.expiresAt - Date.now()) / 1000)) + ' 秒内有效' },
+                    ] }),
+                    (plan.plan.warnings || []).length
+                      ? h('div', {
+                        style: (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; })
+                          // 红线：红色常显块 + 左侧色条。**不折叠、不进气泡**（PLAN-v3 §2.2）。
+                          ? { border: '1px solid ' + C.bad, borderLeft: '3px solid ' + C.bad, borderRadius: 12, padding: '9px 11px', background: 'rgba(201,42,42,0.07)' }
+                          : { margin: 0 },
+                      },
+                        (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; })
+                          ? h('div', { style: { fontSize: 12, fontWeight: 650, color: C.bad, marginBottom: 4 } },
+                            '这是本机实测过的越界/崩溃组合：启动器现在**只警告不拒绝**，写入将直接生效')
+                          : null,
+                        h('ul', {
+                          style: {
+                            margin: 0, paddingLeft: 18, fontSize: 12,
+                            color: (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; }) ? C.bad : C.warn,
+                          },
+                        }, plan.plan.warnings.map(function (warning, index) { return h('li', { key: 'w' + index }, warning); })))
+                      : null,
+                    h('div', { style: S.rowSpace },
+                      h(Btn, {
+                        // 含红线时必须连点两次（复用全局 armConfirm 上膛机制，3 秒窗口）：
+                        // 启动器已不再拒绝红线写入，面板这层二次确认就是最后一道摩擦。
+                        label: (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; }) && !app.isArmed('param-write:' + plan.key)
+                          ? '含安全红线 · 再点一次确认写入'
+                          : '写入并重建（失败自动回滚）',
+                        tone: 'danger',
+                        disabled: busy || !allowWrite,
+                        title: allowWrite
+                          ? ((plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; })
+                            ? '这一条命中实测红线：启动器只警告不拒绝，点了就会写进去。第一次点只是上膛，3 秒内再点才执行'
+                            : '写 preset-overrides.json 后立刻跑 --fix-moe --yes；重建失败会自动回滚参数，红字提示')
+                          : '需要 allowLauncherWrites',
+                        onClick: function () {
+                          if ((plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; }) && !app.isArmed('param-write:' + plan.key)) {
+                            app.armConfirm('param-write:' + plan.key);
+                            return;
+                          }
+                          app.clearConfirm();
+                          writePlan(true);
+                        },
+                      }),
+                      h(Btn, {
+                        label: '只写入', small: true, disabled: busy || !allowWrite,
+                        title: '只改 preset-overrides.json；之后手动点「应用更新（--yes）」重建',
+                        onClick: function () { writePlan(false); },
+                      }),
+                      h(Btn, { label: '取消', onClick: function () { setPlan(null); } }),
+                      h('span', { style: S.cardNote }, '「写入并重建」失败会回滚参数；只想先起草就选「只写入」。'))))
+                : null)
+            : h(Empty, { title: '选一个模型', hint: '左边列表里点一个模型开始调参。' })),
+
+        h('div', { style: S.grid2 },
+          h(Card, { title: '全局参数（preset-overrides.json → global）', tip: '模型没有本地覆盖时继承这里的值；面板只读展示，改全局用菜单窗口或直接编辑 json。' },
+            Object.keys(data.global || {}).length
+              ? h(KV, { items: Object.keys(data.global).map(function (key) { return { label: key, value: data.global[key] }; }) })
+              : h(Empty, { title: '没有全局参数', hint: 'preset-overrides.json 里没有 global 段。' })),
+          h(Card, { title: '生成物与重建', note: '写的只是 preset-overrides.json；.bat / ini 是生成物，必须重建。' },
+            h('div', { style: S.rowSpace },
+              h(Btn, { label: '查看生成的 ini', icon: 'file', onClick: function () { app.openDrawer({ type: 'ini' }); } }),
+              h(Btn, { label: 'ini 变更预览', icon: 'refresh', onClick: function () { app.setView('ops'); app.runAction('ini-diff', 'ini 变更预览'); } }),
+              h(GuardBtn, { app: app, action: 'apply', label: '应用更新（--yes）', confirmLabel: '确认写入启动器？', tone: 'danger', disabled: !allowWrite })),
+            h(KV, { items: [
+              { label: 'overrides', value: data.overridesPath },
+              { label: 'sha256', value: truncate(String(data.overridesSha256 || ''), 20) },
+              { label: 'ini_path', value: data.overridesPath ? data.global.ini_path : '-' },
+            ] }))));
+    }
+
+    // ---------------------------------------------------------------- 运维
+    function ViewOps(props) {
+      var app = props.app;
+      var caps = app.caps();
+      var run = app.run;
+      var now = props.now;
+      var readActions = readActionMap(caps);
+      var order = ['diagnose', 'audit', 'ini-diff', 'audit-drafts', 'paths', 'params-preview', 'check', 'params-json'];
+      var available = Object.keys(readActions);
+      var reads = order.filter(function (id) { return available.indexOf(id) >= 0; })
+        .concat(available.filter(function (id) { return order.indexOf(id) < 0; }));
+      return h('div', { style: S.sectionGap },
+        h(Card, { title: '只读检查（直接跑，不改任何文件）', tip: '全部来自宿主 capabilities.readActions（前端不自造动作清单）；exit 1 可能只是"有发现"，看结果里的退出码语义。' },
+          h('div', { style: S.grid2 }, reads.map(function (id) {
+            var spec = readActions[id] || {};
+            var running = run && run.running && run.action === id;
+            return h('div', { key: id, style: S.cardFlat },
+              h('div', { style: S.rowSpace },
+                h('span', { style: { fontWeight: 600, fontSize: 12 } }, spec.title || id),
+                h('span', { style: S.spacer }),
+                running ? h(Badge, { tone: 'warn', text: '运行中 ' + ((Math.max(0, now - (run.startedAt || now))) / 1000).toFixed(1) + ' s' }) : null,
+                h(Btn, { label: running ? '运行中…' : '运行', small: true, disabled: run && run.running, onClick: function () { app.runAction(id, spec.title || id); } })),
+              h('div', { style: S.cardNote }, (spec.note || '') + (spec.args ? '（--' + id + '）' : '')),
+              h('div', { style: S.cardNote }, '映射：llama_hub.py ' + (spec.args && spec.args.length ? spec.args.join(' ') : ('--' + id))));
+          }))),
+
+        h('div', { style: S.grid2 },
+          h(Card, { title: '更新与同步（菜单第 1 项）', tip: '先预览（--check，不写）→ 再应用（--fix-moe --yes，写启动器仓库，有备份）。' },
+            h('div', { style: S.rowSpace },
+              h(Btn, { label: '预览差异（--check）', icon: 'refresh', disabled: run && run.running, onClick: function () { app.runAction('check', '更新预览（--check）'); } }),
+              h(GuardBtn, { app: app, action: 'apply', label: '应用更新（--fix-moe --yes）', confirmLabel: '确认写入启动器？', tone: 'danger', disabled: !caps.allowLauncherWrites, title: caps.allowLauncherWrites ? '' : '需要 allowLauncherWrites' })),
+            h('div', { style: S.cardNote }, '--check 返回 exit 2 = 扫描到新模型（还没写任何文件）：此时应用会带 --accept-new。要不要接受，看上面预览里的候选参数。')),
+          h(Card, { title: '交互式 / 长任务（去真窗口）', tip: '这些会占显存、跑几分钟，且启动器要读 set /p 输入：插件不代理 stdin，直接给你真窗口。' },
+            h('div', { style: S.rowSpace },
+              h(Btn, { label: '打开 llama-hub 菜单窗口', icon: 'terminal', onClick: function () { app.runAction('open:menu', '打开 llama-hub 菜单窗口'); } }),
+              h(Btn, { label: '打开 docs 文件夹', icon: 'file', onClick: function () { app.runAction('open:docs', '打开 docs 文件夹'); } }),
+              h(Btn, { label: 'MODELS.md', onClick: function () { app.runAction('open:models', '打开 MODELS.md'); } })),
+            h('div', { style: S.cardNote }, '菜单 8（n-cpu-moe 阶梯实测 / MTP 草稿校验）与菜单 11 的交互版都在这个窗口里；面板已能直接做它们的安全子集（审计、静态草稿审计、参数写入）。'))),
+
+        h(Card, { title: '结果', right: run && !run.running ? h(Btn, { label: '清空', small: true, onClick: app.clearRun }) : null },
+          h(ResultBlock, { run: run, now: now })));
+    }
+
+    // ---------------------------------------------------------------- 文档
+    function ViewDocs(props) {
+      var app = props.app;
+      var inventory = app.inventory;
+      var docState = React.useState(null);
+      var doc = docState[0];
+      var setDoc = docState[1];
+      var loadingState = React.useState(false);
+      var loadingDoc = loadingState[0];
+      var setLoadingDoc = loadingState[1];
+      var status = app.status || {};
+      var ports = status.ports || [];
+
+      function openDoc(name) {
+        setLoadingDoc(true);
+        apiGet('/api/dsh-llamacpp/docs?name=' + encodeURIComponent(name))
+          .then(function (body) { setDoc({ ok: true, name: body.name, text: body.text, bytes: body.bytes, truncated: body.truncated }); })
+          .catch(function (error) { setDoc({ ok: false, name: name, error: errText(error) }); })
+          .then(function () { setLoadingDoc(false); });
+      }
+
+      if (app.inventoryError) return h(ErrorCard, { title: '读不到启动器目录', message: app.inventoryError, hint: '确认 launcherRoot 配置正确（设置页有值）。', onRetry: app.loadInventory });
+      if (!inventory) return h(LoadingBlock, { hint: '正在读 launcher 目录与 docs 列表…' });
+      var docs = inventory.docs || [];
+      return h('div', { style: S.sectionGap },
+        h(Card, { title: 'Web UI 地址', tip: '服务没起时点开是"无法连接"，先到「服务」视图启动。已废弃的目标不再列地址（脚本已不存在）。', right: h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: app.refreshAll }) },
+          h(Table, {
+            columns: [{ label: '服务', flex: 2.2 }, { label: '端口', flex: 0.6, align: 'right' }, { label: '状态', flex: 0.8 }, { label: '地址', flex: 3 }],
+            rows: ports.filter(function (item) { return item.available !== false; }).map(function (item) {
+              var url = 'http://127.0.0.1:' + (item.port || 0) + '/';
+              return {
+                cells: [
+                  h('span', { style: { fontWeight: 600 } }, item.label),
+                  h('span', { style: S.mono }, item.port === null ? '-' : item.port),
+                  h(Badge, { tone: item.listening ? 'ok' : 'idle', text: item.listening ? '在线' : '离线' }),
+                  h('a', { href: url, target: '_blank', rel: 'noreferrer', style: S.link }, url),
+                ],
+              };
+            }),
+          })),
+
+        h(Card, {
+          title: 'launcher/docs（' + docs.length + ' 个文件）',
+          tip: '在面板内查看白名单文档（.md / .txt，≤256KB）；用系统程序打开走下面的按钮。',
+          right: h('div', { style: S.rowTight },
+            h(Btn, { label: '打开 docs 文件夹', small: true, onClick: function () { app.runAction('open:docs', '打开 docs 文件夹'); } }),
+            h(Btn, { label: '打开 MODELS.md', small: true, onClick: function () { app.runAction('open:models', '打开 MODELS.md'); } }),
+            h(Btn, { label: '查看生成 ini', small: true, onClick: function () { app.openDrawer({ type: 'ini' }); } })),
+        },
+          h('div', { style: S.grid2 },
+            h('div', { style: S.colGap }, docs.map(function (item) {
+              var active = doc && doc.name === item.name;
+              return h('div', {
+                key: item.name,
+                onClick: item.viewable ? function () { openDoc(item.name); } : undefined,
+                style: Object.assign({}, S.listItem, active ? S.listItemActive : {}, item.viewable ? {} : { opacity: 0.5, cursor: 'default' }),
+              },
+                h(Icon, { name: 'file', size: 14 }),
+                h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 } },
+                  h('span', { style: { fontSize: 12 } }, item.name),
+                  h('span', { style: { fontSize: 11, color: C.faint } }, fmtBytes(item.bytes) + (item.viewable ? '' : ' · 不在面板内预览') )));
+            })),
+            h('div', { style: S.colGap },
+              loadingDoc ? h(LoadingBlock, { hint: '正在读取文档…' }) : null,
+              doc && doc.ok
+                ? h('div', null,
+                  h('div', { style: S.rowSpace },
+                    h('span', { style: S.cardTitle }, doc.name),
+                    h('span', { style: S.cardNote }, fmtBytes(doc.bytes) + (doc.truncated ? ' · 已截断' : '')),
+                    h('span', { style: S.spacer }),
+                    h(Btn, { label: '关闭', small: true, onClick: function () { setDoc(null); } })),
+                  h('pre', { style: Object.assign({}, S.pre, { maxHeight: 460, marginTop: 6 }) }, doc.text || '（空文件）'))
+                : doc && !doc.ok
+                  ? h(ErrorCard, { title: '读不到 ' + doc.name, message: doc.error })
+                  : h(Empty, { title: '选一份文档', hint: '左边点一个 .md / .txt 文件，这里显示内容。' })))));
+    }
+
+    // ---------------------------------------------------------------- 日志
+    function ViewLogs(props) {
+      var app = props.app;
+      var logs = app.logs;
+      var selState = React.useState('plugin');
+      var sel = selState[0];
+      var setSel = selState[1];
+      var autoState = React.useState(false);
+      var auto = autoState[0];
+      var setAuto = autoState[1];
+      React.useEffect(function () {
+        if (!auto) return undefined;
+        var timer = setInterval(function () { app.loadLogs(); }, 5000);
+        return function () { clearInterval(timer); };
+      }, [auto]);
+      if (!logs) return h(LoadingBlock, { hint: '正在读日志尾部…' });
+      var files = logs.files || [];
+      var current = null;
+      for (var i = 0; i < files.length; i += 1) if (files[i].id === sel) current = files[i];
+      if (!current && files.length) current = files[0];
+      return h('div', { style: S.sectionGap },
+        h(Card, {
+          title: '日志尾部（只读 · 已脱敏）',
+          note: logs.configured === 0
+            ? '没有配置 logFiles：这里只有插件自己的日志。启动器的输出在它自己的控制台窗口里（插件不捕获）。'
+            : ('白名单 ' + logs.configured + ' 个配置文件 + 插件日志。'),
+          right: h('div', { style: S.rowTight },
+            h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: app.loadLogs }),
+            h(Chip, { label: auto ? '自动刷新：开（5s）' : '自动刷新：关', active: auto, onClick: function () { setAuto(!auto); } })),
+        },
+          h('div', { style: S.rowSpace }, files.map(function (file) {
+            return h(Chip, { key: file.id, label: file.label, active: current && current.id === file.id, onClick: function () { setSel(file.id); } });
+          })),
+          current
+            ? (current.exists
+              ? h('div', null,
+                h('div', { style: Object.assign({}, S.rowSpace, { marginBottom: 6 }) },
+                  h('span', { style: S.cardNote }, current.path),
+                  h('span', { style: S.spacer }),
+                  h('span', { style: S.cardNote }, current.lines.length + ' 行 / ' + fmtBytes(current.bytes))),
+                h('pre', { style: Object.assign({}, S.pre, { maxHeight: 520 }) }, current.lines.join('\n')))
+              : h(Empty, { title: '读不到这个日志', hint: (current.error || '不存在') + '（' + current.path + '）' }))
+            : h(Empty, { title: '没有日志文件', hint: '配置 logFiles 白名单后这里会出现。' })));
+    }
+
+    // ---------------------------------------------------------------- 设置
+    function ViewSettings(props) {
+      var app = props.app;
+      var caps = app.caps();
+      var status = app.status || {};
+      var launcher = status.launcher || {};
+      var checkState = React.useState(null);
+      var checks = checkState[0];
+      var setChecks = checkState[1];
+      var runningState = React.useState(false);
+      var running = runningState[0];
+      var setRunning = runningState[1];
+      var modeState = React.useState('面板内可做');
+      var mode = modeState[0];
+      var setMode = modeState[1];
+
+      function runSelfCheck() {
+        setRunning(true);
+        setChecks(null);
+        app.checkRoutes().then(function (results) { setChecks(results); }).then(function () { setRunning(false); });
+      }
+      var notes = caps.capabilityNotes || [];
+      var menu = caps.menu || [];
+      var flags = caps.flags || [];
+      var filteredFlags = flags.filter(function (flag) {
+        if (mode === '全部') return true;
+        if (mode === '面板内可做') return flag.mode === 'panel';
+        if (mode === '去菜单窗口') return flag.mode === 'menu';
+        if (mode === '刻意不做') return flag.mode === 'disabled';
+        return true;
+      });
+      return h('div', { style: S.sectionGap },
+        h('div', { style: S.grid3 }, [
+          { key: 'allowLaunch', on: caps.allowLaunch },
+          { key: 'allowLauncherWrites', on: caps.allowLauncherWrites },
+          { key: 'allowParamWrites', on: Boolean(caps.paramWrites) },
+        ].map(function (item) {
+          var note = null;
+          for (var i = 0; i < notes.length; i += 1) if (notes[i].key === item.key) note = notes[i];
+          return h(Card, { key: item.key, title: (note && note.title) || item.key, right: h(Badge, { tone: item.on ? 'ok' : 'idle', text: item.on ? '已启用' : '未启用' }) },
+            h('div', { style: S.cardNote }, note ? note.effect : ''),
+            h('div', { style: S.cardNote }, '开启方法：' + (note ? note.how : '-')));
+        })),
+
+        h(Card, {
+          title: '数据路由自检',
+          tip: '逐条打一遍 19 条路由：✓/✗ + HTTP + 耗时 + 错误首行。面板"读不出来"时先看这里。',
+          right: h(Btn, { label: running ? '自检中…' : '开始自检', tone: 'primary', disabled: running, onClick: runSelfCheck }),
+        },
+          !checks
+            ? h('div', { style: S.cardNote }, '还没跑：点右上「开始自检」。')
+            : h(Table, {
+              columns: [{ label: '检查项', flex: 2 }, { label: '结果', flex: 0.7 }, { label: 'HTTP', flex: 0.5, align: 'right' }, { label: '耗时', flex: 0.6, align: 'right' }, { label: '详情', flex: 3 }],
+              rows: checks.map(function (item) {
+                return {
+                  tone: item.ok ? undefined : 'warn',
+                  cells: [
+                    h('span', null, item.name),
+                    h(Badge, { tone: item.ok ? 'ok' : 'bad', text: item.ok ? '通过' : '失败' }),
+                    h('span', { style: S.mono }, item.status || '-'),
+                    h('span', { style: S.mono }, fmtMs(item.ms)),
+                    h('span', { style: { fontSize: 11, color: item.ok ? C.muted : C.bad } }, truncate(item.detail || item.error || '', 120)),
+                  ],
+                };
+              }),
+            })),
+
+        h(Card, { title: '能力矩阵 · 启动器菜单（11 项）', note: '每一项在面板里怎么用：panel = 面板内直接做；split = 部分直接做、部分去窗口；menu = 只能去菜单窗口。' },
+          h(Table, {
+            columns: [{ label: '#', flex: 0.25, align: 'right' }, { label: '菜单项', flex: 2.6 }, { label: '形态', flex: 0.7 }, { label: '说明', flex: 4 }],
+            rows: menu.map(function (item) {
+              return {
+                cells: [
+                  h('span', { style: S.mono }, String(item.no)),
+                  h('span', { style: { fontWeight: 600 } }, item.title),
+                  h(Badge, { tone: item.mode === 'panel' ? 'ok' : item.mode === 'split' ? 'warn' : 'idle', text: item.mode }),
+                  h('span', { style: { fontSize: 11, color: C.muted, whiteSpace: 'normal' } }, item.note),
+                ],
+              };
+            }),
+          })),
+
+        h(Card, {
+          title: '能力矩阵 · 启动器 flags（全量）',
+          tip: 'update_launchers.py --help 与 llama_hub.py 自带 flag 的逐条归属；"刻意不做"都写了原因。',
+          right: h('div', { style: S.rowTight }, ['面板内可做', '去菜单窗口', '刻意不做', '全部'].map(function (name) {
+            return h(Chip, { key: name, label: name, active: mode === name, onClick: function () { setMode(name); } });
+          })),
+        },
+          h(Table, {
+            columns: [{ label: 'flag', flex: 1.4 }, { label: '类型', flex: 0.6 }, { label: '形态', flex: 0.6 }, { label: '归属', flex: 0.7 }, { label: '说明', flex: 4 }],
+            rows: filteredFlags.map(function (item) {
+              return {
+                cells: [
+                  h('span', { style: S.mono }, item.flag),
+                  h('span', { style: { fontSize: 11, color: C.muted } }, item.kind),
+                  h(Badge, { tone: item.mode === 'panel' ? 'ok' : item.mode === 'menu' ? 'warn' : 'idle', text: item.mode }),
+                  h('span', { style: { fontSize: 11, color: C.muted } }, item.where),
+                  h('span', { style: { fontSize: 11, color: C.muted, whiteSpace: 'normal' } }, item.note),
+                ],
+              };
+            }),
+          })),
+
+        h('div', { style: S.grid2 },
+          h(Card, { title: '配置（只读：面板不写配置）' },
+            h(KV, { items: [
+              { label: 'launcherRoot', value: launcher.root || '（未配置）' },
+              { label: 'root 来源', value: launcher.rootSource },
+              { label: '入口', value: launcher.entryPath },
+              { label: 'python', value: launcher.python ? (launcher.python.path + '（' + launcher.python.source + '）') : '-' },
+              { label: 'routerBase', value: status.router && status.router.base },
+              { label: 'shimStatusUrl', value: status.shim && status.shim.url },
+              { label: '复现命令', value: launcher.commandHint },
+            ] })),
+          h(Card, { title: '边界（刻意的）' },
+            h('div', { style: S.colGap }, (caps.boundaries || []).map(function (item, index) {
+              return h('div', { key: 'b' + index, style: S.cardFlat },
+                h('div', { style: { fontSize: 12, fontWeight: 600 } }, item.title),
+                h('div', { style: S.cardNote }, item.detail));
+            })))));
+    }
+
+
+    // ===== PANEL =====
+
+    /** 确认态（3 秒自动复位）与 toast 的定时器放在 factory 作用域，避免组件重渲染丢引用。 */
+    var PANEL_TIMERS = { confirm: null, toast: null };
+
+    function Panel() {
+      // 容器宽度（不是窗口宽度）：面板嵌在 DSH 里只占一部分，用 innerWidth 会偏大。
+      var widthPair = useContainerWidth();
+      var width = widthPair[0];
+      var rootRef = widthPair[1];
+      var compact = width <= 1240;
+      var narrow = width <= 1060;
+      var tiny = width <= 760;
+
+      var statusState = React.useState(null);
+      var status = statusState[0];
+      var setStatus = statusState[1];
+      var statusErrState = React.useState(null);
+      var statusError = statusErrState[0];
+      var setStatusError = statusErrState[1];
+      var loadingState = React.useState(true);
+      var loading = loadingState[0];
+      var setLoading = loadingState[1];
+
+      var viewState = React.useState('overview');
+      var view = viewState[0];
+      var setView = viewState[1];
+      var drawerState = React.useState(null);
+      var drawer = drawerState[0];
+      var setDrawer = drawerState[1];
+      var sidebarState = React.useState(false);
+      var sidebarOpen = sidebarState[0];
+      var setSidebarOpen = sidebarState[1];
+      var toastState = React.useState(null);
+      var toast = toastState[0];
+      var setToast = toastState[1];
+
+      var runState = React.useState(null);
+      var run = runState[0];
+      var setRun = runState[1];
+      var confirmState = React.useState(null);
+      var confirm = confirmState[0];
+      var setConfirm = confirmState[1];
+
+      var paramsState = React.useState(null);
+      var paramsData = paramsState[0];
+      var setParamsData = paramsState[1];
+      var paramsErrState = React.useState(null);
+      var paramsError = paramsErrState[0];
+      var setParamsError = paramsErrState[1];
+
+      var inventoryState = React.useState(null);
+      var inventory = inventoryState[0];
+      var setInventory = inventoryState[1];
+      var inventoryErrState = React.useState(null);
+      var inventoryError = inventoryErrState[0];
+      var setInventoryError = inventoryErrState[1];
+
+      var logsState = React.useState(null);
+      var logs = logsState[0];
+      var setLogs = logsState[1];
+      var selectedModelState = React.useState('');
+      var selectedModel = selectedModelState[0];
+      var setSelectedModel = selectedModelState[1];
+
+      // ---- P7：菜单项启动 / router 模型管理 / 端口归属 / 停止 ----
+      var launchMenuState = React.useState(null);
+      var launchMenu = launchMenuState[0];
+      var setLaunchMenu = launchMenuState[1];
+      var launchMenuErrState = React.useState(null);
+      var launchMenuError = launchMenuErrState[0];
+      var setLaunchMenuError = launchMenuErrState[1];
+      var routerState = React.useState(null);
+      var routerData = routerState[0];
+      var setRouterData = routerState[1];
+      var routerErrState = React.useState(null);
+      var routerError = routerErrState[0];
+      var setRouterError = routerErrState[1];
+      var routerBusyState = React.useState(null);
+      var routerBusy = routerBusyState[0];
+      var setRouterBusy = routerBusyState[1];
+      var ownersState = React.useState(null);
+      var owners = ownersState[0];
+      var setOwners = ownersState[1];
+      var ownersErrState = React.useState(null);
+      var ownersError = ownersErrState[0];
+      var setOwnersError = ownersErrState[1];
+      var ownersLoadingState = React.useState(false);
+      var ownersLoading = ownersLoadingState[0];
+      var setOwnersLoading = ownersLoadingState[1];
+      var launchBusyState = React.useState(null);
+      var launchBusy = launchBusyState[0];
+      var setLaunchBusy = launchBusyState[1];
+      var stopBusyState = React.useState(null);
+      var stopBusy = stopBusyState[0];
+      var setStopBusy = stopBusyState[1];
+
+      var now = useTicker(Boolean(run && run.running));
+
+      var refreshStatus = React.useCallback(function () {
+        setLoading(true);
+        return apiGet('/api/dsh-llamacpp/status')
+          .then(function (body) { setStatus(body.status); setStatusError(null); return body.status; })
+          .catch(function (error) { setStatusError(errText(error)); return null; })
+          .then(function (value) { setLoading(false); return value; });
+      }, []);
+
+      var loadParams = React.useCallback(function (force) {
+        return apiPost('/api/dsh-llamacpp/run', { action: 'params-json' })
+          .then(function (env) {
+            var body = env.body || {};
+            if (body.ok !== true) {
+              var failure = new Error(String(body.error || ('HTTP ' + env.status)));
+              failure.status = env.status;
+              throw failure;
+            }
+            var result = body.result || {};
+            if (!result.data) {
+              throw new Error(result.truncated
+                ? '启动器输出被截断（--params-preview --json 不是合法 JSON）：把宿主 maxOutputChars 调大'
+                : '启动器没有返回 JSON（--params-preview --json）');
+            }
+            setParamsData(result.data);
+            setParamsError(null);
+            return result.data;
+          })
+          .catch(function (error) { setParamsError(errText(error)); return null; });
+      }, []);
+
+      var loadInventory = React.useCallback(function () {
+        return apiGet('/api/dsh-llamacpp/inventory')
+          .then(function (body) { setInventory(body); setInventoryError(null); return body; })
+          .catch(function (error) { setInventoryError(errText(error)); return null; });
+      }, []);
+
+      var loadLogs = React.useCallback(function () {
+        return apiGet('/api/dsh-llamacpp/logs')
+          .then(function (body) { setLogs(body.logs); return body.logs; })
+          .catch(function () { return null; });
+      }, []);
+
+      React.useEffect(function () {
+        var timer = setInterval(function () { refreshStatus(); }, 5000);
+        return function () { clearInterval(timer); };
+      }, [refreshStatus]);
+
+      function refreshAll() {
+        refreshStatus();
+        loadParams(true);
+        loadInventory();
+        loadLogs();
+        loadLaunchMenu();
+        loadRouterModels();
+        loadOwners();
+      }
+
+      function showToast(text, tone) {
+        setToast({ text: text, tone: tone || 'ok', at: Date.now() });
+        if (PANEL_TIMERS.toast) clearTimeout(PANEL_TIMERS.toast);
+        PANEL_TIMERS.toast = setTimeout(function () { setToast(null); }, 3200);
+      }
+
+      function armConfirm(action) {
+        if (PANEL_TIMERS.confirm) clearTimeout(PANEL_TIMERS.confirm);
+        setConfirm({ action: action, at: Date.now() });
+        PANEL_TIMERS.confirm = setTimeout(function () { setConfirm(null); }, 3000);
+      }
+
+      function clearConfirm() {
+        if (PANEL_TIMERS.confirm) clearTimeout(PANEL_TIMERS.confirm);
+        setConfirm(null);
+      }
+
+      function runAction(action, label) {
+        var name = label || action;
+        setRun({ action: action, label: name, running: true, startedAt: Date.now(), result: null, error: null });
+        apiPost('/api/dsh-llamacpp/run', { action: action })
+          .then(function (env) {
+            var body = env.body || {};
+            if (body.ok !== true) {
+              var failure = new Error(String(body.error || ('动作被拒绝（HTTP ' + env.status + '）')));
+              failure.status = env.status;
+              failure.body = body;
+              throw failure;
+            }
+            var result = body.result || {};
+            setRun({ action: action, label: name, running: false, startedAt: null, result: result, error: null, status: env.status });
+            if (result.type === 'launch' || result.type === 'open') refreshStatus();
+            if (result.json && result.data) { setParamsData(result.data); setParamsError(null); }
+            if (action === 'apply') { refreshStatus(); loadInventory(); loadLogs(); }
+            // launch / load 会带回 params_stale：ini 落后时照常执行，但把"用的是旧值"说出来。
+            var staleWarning = (result.warnings || []).filter(function (item) {
+              return item && item.code === 'params_stale';
+            })[0];
+            if (staleWarning) {
+              showToast(name + '：' + staleWarning.message, 'warn');
+            } else {
+              showToast(name + '：' + (result.verdict || (result.ok ? '完成' : '已返回')), result.ok === false ? 'warn' : 'ok');
+            }
+          })
+          .catch(function (error) {
+            var body = error.body || {};
+            setRun({
+              action: action, label: name, running: false, startedAt: null,
+              result: null, error: errText(error), hint: body.hint || null, status: error.status,
+            });
+            showToast(name + ' 失败：' + errText(error), 'bad');
+          });
+      }
+
+      // ---- P7 loaders：菜单结构 / router 模型 / 端口归属 ----
+
+      var loadLaunchMenu = React.useCallback(function () {
+        return apiGetSoft('/api/dsh-llamacpp/launch-menu').then(function (body) {
+          if (body && body.ok) {
+            setLaunchMenu(body);
+            setLaunchMenuError(null);
+          } else {
+            setLaunchMenu(null);
+            setLaunchMenuError(firstLine(body && body.error) || '读不到启动菜单结构');
+          }
+          return body;
+        });
+      }, []);
+
+      var loadRouterModels = React.useCallback(function () {
+        return apiGetSoft('/api/dsh-llamacpp/router-models').then(function (body) {
+          setRouterData(body);
+          setRouterError(body && body.ok ? null : (firstLine(body && body.error) || '读不到 router 模型列表'));
+          return body;
+        });
+      }, []);
+
+      var loadOwners = React.useCallback(function () {
+        setOwnersLoading(true);
+        return apiGetSoft('/api/dsh-llamacpp/port-owners').then(function (body) {
+          setOwners(body);
+          setOwnersError(body && body.ok ? null : (firstLine(body && body.error) || '端口归属查询失败'));
+          setOwnersLoading(false);
+          return body;
+        });
+      }, []);
+
+      /** 选择一个菜单项直接启动（把选择喂给脚本自己的菜单）。 */
+      function launchChoiceAction(target, entry) {
+        if (!target || !entry) return;
+        var key = target + ':' + entry.n;
+        setLaunchBusy(key);
+        apiPostSoft('/api/dsh-llamacpp/launch-choice', { target: target, choice: entry.n })
+          .then(function (body) {
+            showToast('已启动 ' + target + ' · ' + entry.label, 'ok');
+            setRun({
+              action: 'launch-choice', label: '启动 ' + target + ' #' + entry.n, running: false, startedAt: null,
+              result: { type: 'launch', target: target, port: body.port, bat: body.bat, note: body.note }, error: null,
+            });
+            refreshStatus();
+            setTimeout(loadOwners, 1500);
+          })
+          .catch(function (error) {
+            setRun({
+              action: 'launch-choice', label: '启动 ' + target + ' #' + entry.n, running: false, startedAt: null,
+              result: null, error: errText(error), hint: (error.body && error.body.hint) || null,
+            });
+            showToast('启动失败：' + errText(error), 'bad');
+          })
+          .then(function () { setLaunchBusy(null); });
+      }
+
+      function pollRouter(times) {
+        loadRouterModels().then(function (data) {
+          var stillLoading = data && data.models && data.models.some(function (item) { return item.loading; });
+          if (times > 0 && stillLoading) setTimeout(function () { pollRouter(times - 1); }, 1500);
+          else refreshStatus();
+        });
+      }
+
+      function routerLoadAction(model) {
+        // 刷新闸门（2026-12-06）：ini 落后于 overrides 时，加载必然用的是旧配置。
+        // 与"停止服务"同一套 3 秒二次确认手势：第一次只上膛，第二次才真发请求。
+        // 不改默认语义（没有 stale 时仍是单击即加载）。
+        var fresh = app.status && app.status.params;
+        var stale = !!(fresh && fresh.stale === true);
+        var token = 'router-load:' + model;
+        if (stale && !isArmed(token)) {
+          armConfirm(token);
+          showToast('ini 落后于 preset-overrides.json：再点一次仍会按旧配置加载（建议先「应用更新」并重启 Router）', 'warn');
+          return;
+        }
+        if (stale) clearConfirm();
+        setRouterBusy(model);
+        apiPostSoft('/api/dsh-llamacpp/router/load', { model: model })
+          .then(function (body) {
+            if (body && body.alreadyRunning) {
+              // 不是失败：模型已经驻留（loaded 或 sleeping）。上游 is_running() 含 SLEEPING，
+              // 所以 /models/load 对睡眠中的模型必然 400 "model is already running"。
+              // 以前这里会弹红色「加载失败：HTTP 400」——正是 2026-12-01 那次报障。
+              showToast('模型已驻留（' + (body.state || 'loaded-or-sleeping') + '），无需加载；睡眠中会在下一条请求到达时自动唤醒', 'ok');
+            } else {
+              showToast('已提交加载：' + model + '（router 会自动换出旧模型）', 'ok');
+            }
+            pollRouter(20);
+          })
+          .catch(function (error) {
+            var body = error.body || {};
+            showToast('加载失败：' + errText(error) + (body.hint ? '：' + body.hint : ''), 'bad');
+          })
+          .then(function () { setRouterBusy(null); });
+      }
+
+      /** 唤醒 sleeping 模型：宿主发一条 max_tokens:1 的请求，约 24 s。 */
+      function routerWakeAction(model) {
+        setRouterBusy(model);
+        showToast('已发送唤醒请求：' + truncate(model, 26) + '（实测约 24 s 后可用）', 'ok');
+        apiPostSoft('/api/dsh-llamacpp/router/wake', { model: model })
+          .then(function (body) {
+            var ms = body && typeof body.elapsedMs === 'number' ? Math.round(body.elapsedMs / 100) / 10 : null;
+            showToast('唤醒完成：' + truncate(model, 24) + (ms === null ? '' : '（' + ms + ' s）'), 'ok');
+            pollRouter(12);
+          })
+          .catch(function (error) {
+            var body = error.body || {};
+            showToast('唤醒失败：' + errText(error) + (body.hint ? '：' + body.hint : ''), 'bad');
+          })
+          .then(function () { setRouterBusy(null); });
+      }
+
+      function routerUnloadAction(model) {
+        setRouterBusy(model);
+        apiPostSoft('/api/dsh-llamacpp/router/unload', { model: model })
+          .then(function (body) {
+            showToast(body && body.alreadyUnloaded
+              ? ('这个模型本来就没有在跑：' + truncate(model, 26))
+              : ('已卸载：' + model + '（端口 8082 仍在）'), 'ok');
+            pollRouter(8);
+          })
+          .catch(function (error) {
+            var body = error.body || {};
+            showToast('卸载失败：' + errText(error) + (body.hint ? '：' + body.hint : ''), 'bad');
+          })
+          .then(function () { setRouterBusy(null); });
+      }
+
+      /** 有校验的停止：宿主会先查端口归属再决定是否 taskkill。 */
+      function stopServiceAction(target) {
+        setStopBusy(target);
+        apiPostSoft('/api/dsh-llamacpp/service/stop', { target: target })
+          .then(function (body) {
+            showToast('已停止 ' + target + '（pid ' + body.pid + '）', 'ok');
+            refreshStatus();
+            setTimeout(loadOwners, 1200);
+          })
+          .catch(function (error) { showToast('停止失败：' + errText(error), 'bad'); })
+          .then(function () { setStopBusy(null); });
+      }
+
+      // 首次加载放在所有 loader/action 定义之后：迷你 React（vm 测试壳）会立即执行 effect，
+      // 真 React 也要求 effect 回调引用的闭包变量在渲染完成前都已赋值。
+      React.useEffect(function () {
+        refreshStatus();
+        loadParams();
+        loadInventory();
+        loadLogs();
+        loadLaunchMenu();
+        loadRouterModels();
+        loadOwners();
+      }, []);
+
+      function caps() { return (status && status.capabilities) || {}; }
+
+      function isArmed(action) { return Boolean(confirm && confirm.action === action); }
+
+      function openDrawer(value) { setDrawer(value); }
+      function closeDrawer() { setDrawer(null); }
+
+      /** 逐条打一遍路由（设置页自检）：✓/✗ + HTTP + 耗时 + 错误首行。 */
+      function checkRoutes() {
+        var results = [];
+        var chain = Promise.resolve();
+        function timed(name, fn) {
+          var started = Date.now();
+          return Promise.resolve()
+            .then(fn)
+            .then(function (detail) {
+              results.push({ name: name, status: 200, ms: Date.now() - started, ok: true, detail: detail || '' });
+            })
+            .catch(function (error) {
+              results.push({ name: name, status: error.status || 0, ms: Date.now() - started, ok: false, error: errText(error) });
+            });
+        }
+        function step(name, fn) { chain = chain.then(function () { return timed(name, fn); }); }
+        step('GET /status', function () {
+          return apiGet('/api/dsh-llamacpp/status').then(function (body) {
+            var ports = (body.status && body.status.ports) || [];
+            return 'ports=' + ports.length + '，router=' + ((body.status && body.status.router && body.status.router.health) || '-');
+          });
+        });
+        step('GET /inventory', function () {
+          return apiGet('/api/dsh-llamacpp/inventory').then(function (body) {
+            return 'models=' + ((body.counts && body.counts.models) || 0) + '，docs=' + ((body.docs || []).length);
+          });
+        });
+        step('GET /ini', function () {
+          return apiGet('/api/dsh-llamacpp/ini').then(function (body) { return 'bytes=' + (body.bytes || 0); });
+        });
+        step('GET /docs?name=MODELS.md', function () {
+          return apiGet('/api/dsh-llamacpp/docs?name=MODELS.md').then(function (body) { return 'bytes=' + (body.bytes || 0); });
+        });
+        step('GET /logs', function () {
+          return apiGet('/api/dsh-llamacpp/logs').then(function (body) { return 'files=' + ((body.logs && body.logs.files) || []).length; });
+        });
+        step('POST /run {paths}', function () {
+          return apiPost('/api/dsh-llamacpp/run', { action: 'paths' }).then(function (env) {
+            var body = env.body || {};
+            if (body.ok !== true) throw new Error(String(body.error || ('HTTP ' + env.status)));
+            return body.result && body.result.exitCode === 0 ? 'exit 0' : ('exit ' + (body.result && body.result.exitCode));
+          });
+        });
+        step('POST /run {params-json}', function () {
+          var ready = paramsData ? Promise.resolve(paramsData) : loadParams(true);
+          return ready.then(function (data) {
+            if (!data || !data.models) throw new Error('结构化参数表为空');
+            return 'models=' + data.models.length;
+          });
+        });
+        step('POST /param/plan（只校验，不写文件）', function () {
+          var ready = paramsData ? Promise.resolve(paramsData) : loadParams(true);
+          return ready.then(function (data) {
+            var model = data && data.models && data.models[0];
+            if (!model) throw new Error('没有可用的模型条目');
+            var tunable = null;
+            for (var i = 0; i < model.tunables.length; i += 1) if (model.tunables[i].key === 'ctx-size') tunable = model.tunables[i];
+            var value = tunable && tunable.effective !== null && tunable.effective !== undefined ? String(tunable.effective) : '65536';
+            return apiPostSoft('/api/dsh-llamacpp/param/plan', { rel: model.rel, key: 'ctx-size', value: value })
+              .then(function (body) { return '令牌 ' + String(body.token || '').slice(0, 8) + '…（预检不写文件）'; });
+          });
+        });
+        step('POST /param/apply（无令牌→应被拒绝）', function () {
+          return apiPostSoft('/api/dsh-llamacpp/param/apply', { rel: 'x', key: 'ctx-size', value: '1' })
+            .then(function () { throw new Error('预期被拒绝，但居然成功了'); })
+            .catch(function (error) {
+              var code = (error.body && error.body.code) || '';
+              if (error.status === 403 || code === 'token_required') return '链路通：被正确拒绝（' + (code || '403') + '）';
+              throw error;
+            });
+        });
+        step('GET /launch-menu（P7 菜单结构）', function () {
+          return apiGetSoft('/api/dsh-llamacpp/launch-menu').then(function (body) {
+            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
+            return body.ok ? ('targets=' + ((body.targets || []).length) + '，菜单项=' + (body.targets || []).reduce(function (sum, item) { return sum + ((item.entries || []).length); }, 0)) : ('降级可读：' + (body.code || 'unknown'));
+          });
+        });
+        step('GET /router-models（P7 router 管理）', function () {
+          return apiGetSoft('/api/dsh-llamacpp/router-models').then(function (body) {
+            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
+            if (!body.ok) return '降级可读：' + (body.code || 'unknown');
+            return 'models=' + ((body.models || []).length)
+              + '，active=' + (body.activeId || '无')
+              + '（' + (body.activeState || 'none') + '）'
+              + '，loaded=' + (body.loadedId || '无')
+              + '，sleeping=' + (body.sleepingId || '无');
+          });
+        });
+        step('GET /router-knob（Router 级参数，只读）', function () {
+          return apiGetSoft('/api/dsh-llamacpp/router-knob').then(function (body) {
+            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
+            if (!body.ok) return '降级可读：' + (body.code || 'unknown') + '（' + (body.error || '') + '）';
+            var knobs = body.knobs || [];
+            return 'knobs=' + knobs.length + '：'
+              + knobs.map(function (item) { return item.key + '=' + (item.value === null ? '未设置' : item.value); }).join(' ')
+              + '，可写=' + (body.canWrite ? '是' : '否');
+          });
+        });
+        step('GET /port-owners（P7 端口归属）', function () {
+          return apiGetSoft('/api/dsh-llamacpp/port-owners').then(function (body) {
+            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
+            var owners = body.owners || [];
+            return '端口=' + owners.length + '，verified=' + owners.filter(function (item) { return item.verified; }).length;
+          });
+        });
+        return chain.then(function () { return results; });
+      }
+
+      var app = {
+        status: status,
+        statusError: statusError,
+        loading: loading,
+        view: view,
+        setView: setView,
+        width: width,
+        compact: compact,
+        narrow: narrow,
+        tiny: tiny,
+        run: run,
+        running: Boolean(run && run.running),
+        caps: caps,
+        toast: showToast,
+        isArmed: isArmed,
+        armConfirm: armConfirm,
+        clearConfirm: clearConfirm,
+        runAction: runAction,
+        refreshStatus: refreshStatus,
+        refreshAll: refreshAll,
+        loadParams: loadParams,
+        paramsData: paramsData,
+        paramsError: paramsError,
+        loadInventory: loadInventory,
+        inventory: inventory,
+        inventoryError: inventoryError,
+        loadLogs: loadLogs,
+        logs: logs,
+        openDrawer: openDrawer,
+        closeDrawer: closeDrawer,
+        selectedModel: selectedModel,
+        setSelectedModel: setSelectedModel,
+        checkRoutes: checkRoutes,
+        clearRun: function () { setRun(null); },
+        // ---- P7：菜单启动 / router 模型管理 / 端口归属 / 停止 ----
+        launchMenu: launchMenu,
+        launchMenuError: launchMenuError,
+        loadLaunchMenu: loadLaunchMenu,
+        launchBusy: launchBusy,
+        launchChoiceAction: launchChoiceAction,
+        routerData: routerData,
+        routerError: routerError,
+        routerBusy: routerBusy,
+        loadRouterModels: loadRouterModels,
+        routerLoadAction: routerLoadAction,
+        routerWakeAction: routerWakeAction,
+        routerUnloadAction: routerUnloadAction,
+        owners: owners,
+        ownersError: ownersError,
+        ownersLoading: ownersLoading,
+        loadOwners: loadOwners,
+        stopBusy: stopBusy,
+        stopServiceAction: stopServiceAction,
+      };
+
+      var VIEW_TITLES = {
+        overview: ['概览', '一句话状态 + 快捷操作 + 服务矩阵'],
+        services: ['服务', '启动/切换/停止：router 切模型、脚本菜单选模型、有校验的停止'],
+        models: ['模型', 'preset 参数表：--params-preview --json（与启动器同一套显存估算）'],
+        params: ['参数', '参数速调：预检 → 写入（先备份）→ 应用更新重建'],
+        ops: ['运维', '只读检查 / 更新与同步 / 交互式长任务'],
+        docs: ['文档', 'Web UI 地址 + launcher/docs 白名单文档'],
+        logs: ['日志', '只读尾部 · 已脱敏'],
+        settings: ['设置', '能力矩阵 / 数据路由自检 / 边界'],
+      };
+
+      function renderView() {
+        if (view === 'services') return h(ViewServices, { app: app });
+        if (view === 'models') return h(ViewModels, { app: app });
+        if (view === 'params') return h(ViewParams, { app: app });
+        if (view === 'ops') return h(ViewOps, { app: app, now: now });
+        if (view === 'docs') return h(ViewDocs, { app: app });
+        if (view === 'logs') return h(ViewLogs, { app: app });
+        if (view === 'settings') return h(ViewSettings, { app: app });
+        return h(ViewOverview, { app: app });
+      }
+
+      function countsFor(id) {
+        var capsValue = caps();
+        if (id === 'services') {
+          var ports = (status && status.ports) || [];
+          // 侧栏计数与「服务」视图同口径：分母只算可用目标。
+          var usable = ports.filter(function (item) { return item.available !== false; });
+          return usable.filter(function (item) { return item.listening; }).length + '/' + usable.length;
+        }
+        if (id === 'models') return paramsData && paramsData.models ? String(paramsData.models.length) : '';
+        if (id === 'logs') return logs && logs.files ? String(logs.files.length) : '';
+        if (id === 'ops') return String(Object.keys(readActionMap(capsValue)).length);
+        return '';
+      }
+
+      /**
+       * 状态徽标。`short` = 只给状态词（侧栏底部只有 ~190px，拼上模型名必溢出）；
+       * 模型名在侧栏另起一行显示，工具栏仍保留「router 在线 · <id>」。
+       */
+      function statusBadge(opts) {
+        var short = Boolean(opts && opts.short);
+        if (statusError) return h(Badge, { tone: 'bad', text: '读取失败' });
+        if (!status) return h(Badge, { tone: 'idle', text: loading ? '读取中…' : '没有数据' });
+        var shim = status.shim || {};
+        // active = loaded 优先，其次 sleeping（sleeping 也算有模型可用）。
+        var activeId = (shim.active && shim.active.id) || (routerData && routerData.activeId) || '';
+        var activeState = shim.activeState || (routerData && routerData.activeState) || '';
+        if (activeId && activeState === 'sleeping') {
+          return h(Badge, {
+            tone: 'warn',
+            title: activeId,
+            text: short ? '睡眠中' : ('router 在线 · ' + truncate(activeId, 28) + '（睡眠中）'),
+          });
+        }
+        if (activeId) {
+          return h(Badge, {
+            tone: 'ok',
+            title: activeId,
+            text: short ? '已加载' : ('router 在线 · ' + truncate(activeId, 34)),
+          });
+        }
+        if (status.router && status.router.health === 'ok') {
+          return h(Badge, { tone: 'warn', text: short ? '没有模型驻留' : 'router 在线，没有任何模型驻留' });
+        }
+        if ((status.ports || []).some(function (item) { return item.listening; })) {
+          return h(Badge, { tone: 'warn', text: short ? '端口在线' : '有端口在跑，但 8082 无 /health' });
+        }
+        return h(Badge, { tone: 'idle', text: '全部离线（先起 Router）' });
+      }
+
+      function renderSidebar(mode) {
+        var header = h('div', { style: S.brand },
+          h('div', { style: S.brandMark }, h(Icon, { name: 'cube', size: 16 })),
+          h('div', { style: { minWidth: 0 } },
+            h('div', { style: S.brandTitle }, '本地模型'),
+            h('div', { style: S.brandSub }, 'llama.cpp 启动器 · shim')));
+        var nav = h('div', { style: S.sideScroll }, NAV.map(function (item) {
+          var active = view === item.id;
+          var count = countsFor(item.id);
+          return h('button', {
+            key: item.id,
+            type: 'button',
+            title: item.label,
+            onClick: function () { setView(item.id); if (narrow) setSidebarOpen(false); },
+            style: Object.assign({}, S.navItem, active ? S.navItemActive : {}),
+          },
+            h(Icon, { name: item.icon, size: 16 }),
+            h('span', { style: S.navLabel }, item.label),
+            count ? h('span', { style: S.navCount }, count) : null);
+        }));
+        var shim = (status && status.shim) || {};
+        var activeId = (shim.active && shim.active.id) || (routerData && routerData.activeId) || '';
+        var activeState = shim.activeState || (routerData && routerData.activeState) || '';
+        // 侧栏计数与「服务」视图同口径：分母只算可用目标（脚本存在的），否则永远 1/5。
+        var sidebarPorts = ((status && status.ports) || []).filter(function (item) { return item.available !== false; });
+        var online = sidebarPorts.filter(function (item) { return item.listening; }).length;
+        var total = (status && status.portsSummary) ? status.portsSummary.available : sidebarPorts.length;
+        var bottom = h('div', { style: S.sideBottom },
+          h('div', { style: Object.assign({}, S.cardFlat, { gap: 4, overflow: 'hidden' }) },
+            // 三行结构：状态词 → 模型名（占满一行、省略、title 看全文）→ router/端口。
+            // 以前把「router 在线 · <模型名>（睡眠中）」整串塞进徽标，45 字符 ≈ 270px > 190px 容器 → 溢出。
+            h('div', { style: S.rowTight }, statusBadge({ short: true })),
+            // 状态已经在上面那枚徽标里了，这里只放模型名（不重复"睡眠中："，也少一次截断）。
+            h('div', {
+              style: Object.assign({}, S.ellipsis, { fontSize: 11, color: C.faint }),
+              title: activeId || '没有任何模型驻留',
+            }, activeId || '没有任何模型驻留'),
+            h('div', { style: { fontSize: 11, color: C.faint, fontVariantNumeric: 'tabular-nums' } },
+              'router ' + ((status && status.router && status.router.health) || '-') + ' · 端口 ' + online + '/' + total)),
+          h('div', { style: S.rowTight },
+            h(Btn, { label: '刷新', small: true, icon: 'refresh', disabled: loading, onClick: refreshAll }),
+            h(Btn, { label: '设置', small: true, onClick: function () { setView('settings'); } })));
+        // 宽屏不再显窄：236 固定宽在 1600px 下只占 15%，导航标签容易挤。
+        // 窄档（compact）保留 212 的紧值，避免主区被吃。
+        // 侧栏宽度按**容器**算：22% 跟随面板宽度，264 封顶；窄档仍用 212 的紧值。
+        // 原来用 18vw（视口），嵌在 DSH 里会相对面板偏宽。
+        var style = Object.assign({}, S.sidebar, { width: compact ? 212 : 'min(264px, 22%)' });
+        if (mode === 'overlay') {
+          style = Object.assign(style, {
+            position: 'absolute', top: 0, left: 0, bottom: 0, zIndex: 45,
+            background: 'var(--dsw-alias-bg-layer-1, rgba(24,24,26,0.94))',
+            boxShadow: '12px 0 28px rgba(0,0,0,0.22)',
+          });
+        }
+        return h('aside', { key: 'sidebar', style: style }, header, nav, bottom);
+      }
+
+      function renderDrawer() {
+        if (!drawer) return null;
+        var title = '详情';
+        var body = null;
+        if (drawer.type === 'service') { title = '服务详情'; body = h(DrawerService, { app: app, data: drawer }); }
+        else if (drawer.type === 'model') { title = '模型详情'; body = h(DrawerModel, { app: app, data: drawer }); }
+        else if (drawer.type === 'ini') { title = '生成的 models-config.ini'; body = h(DrawerIni, { app: app }); }
+        var style = Object.assign({}, S.drawer, { width: compact ? 340 : 380 });
+        if (compact) {
+          style = Object.assign(style, S.drawerOverlay, { width: Math.max(272, Math.min(360, width - 64)) });
+        }
+        return h('aside', { key: 'drawer', style: style },
+          h('div', { style: S.drawerHead },
+            h('div', { style: S.drawerTitle }, title),
+            h('button', { type: 'button', style: S.sidebarToggle, onClick: closeDrawer, title: '关闭' }, h(Icon, { name: 'close', size: 14 }))),
+          h('div', { style: S.drawerBody }, withBoundary(body)));
+      }
+
+      var titles = VIEW_TITLES[view] || VIEW_TITLES.overview;
+      var children = [];
+      if (narrow && sidebarOpen) {
+        children.push(h('div', { key: 'mask', style: S.overlayMask, onClick: function () { setSidebarOpen(false); } }));
+        children.push(renderSidebar('overlay'));
+      } else {
+        children.push(renderSidebar('inline'));
+      }
+
+      var toolbar = h('div', { style: Object.assign({}, S.toolbar, { padding: tiny ? '8px 10px' : '10px 16px' }) },
+        narrow
+          ? h('button', { type: 'button', style: S.sidebarToggle, title: '导航', onClick: function () { setSidebarOpen(!sidebarOpen); } }, h(Icon, { name: 'menu', size: 15 }))
+          : null,
+        h('div', { style: { minWidth: 0 } },
+          // 视图副标题（"这页是干什么的"）是纯静态解释 → 收进「?」，标题行只留标题。
+          // 窄档（tiny）本来就放不下副标题，此时不渲染气泡，避免标题被挤。
+          h('div', { style: S.toolbarTitle },
+            titles[0],
+            (!tiny && titles[1]) ? h(Tip, { right: true }, titles[1]) : null),
+          tiny ? null : null),
+        h('span', { style: S.spacer }),
+        run && run.running
+          ? h(Badge, { tone: 'warn', text: (run.label || '执行中') + ' · ' + (Math.max(0, now - (run.startedAt || now)) / 1000).toFixed(1) + ' s' })
+          : statusBadge(),
+        h(Btn, { label: '刷新', icon: 'refresh', small: true, disabled: loading, onClick: refreshAll }),
+        h('a', { href: 'http://127.0.0.1:8082/', target: '_blank', rel: 'noreferrer', style: S.link }, tiny ? 'WebUI ↗' : '打开 llama.cpp Web UI ↗'));
+
+      return h('div', { ref: rootRef, style: S.root },
+        children,
+        h('div', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 } },
+          toolbar,
+          // key 随视图变化 + lm-enter：换页时重挂载并播一次入场动画（纯 CSS，不引入状态机）。
+        h('div', { key: view, className: 'lm-enter', style: Object.assign({}, S.body, { padding: compact ? 12 : 16, gap: compact ? 10 : 12 }) },
+            withBoundary(h('div', { style: { display: 'flex', flexDirection: 'column', gap: compact ? 10 : 12, minWidth: 0 } }, renderView())))),
+        renderDrawer(),
+        toast
+          ? h('div', { style: S.toastWrap },
+            h('div', {
+              style: Object.assign({}, S.toast, {
+                border: '1px solid ' + badgeToneColor(toast.tone === 'bad' ? 'bad' : toast.tone === 'warn' ? 'warn' : 'ok'),
+                color: C.text,
+              }),
+            }, toast.text))
+          : null);
+    }
+
+    // ------------------------------------------------------------------ 注册
+    /** 槽位占用自检（docs/panel-shell.md §2.2）：同 id 已被别人注册时只 warn，不覆盖。 */
+    function occupied(ctx, slot, field, value) {
+      try {
+        var entries = ctx.slots.entriesOfSlot(slot) || [];
+        for (var i = 0; i < entries.length; i += 1) {
+          var options = entries[i] && entries[i].options ? entries[i].options : {};
+          if (options[field] === value) return true;
+        }
+      } catch (error) {
+        /* entriesOfSlot 不可用 → 按"未占用"处理，交给注册处的 try/catch 兜底 */
+      }
+      return false;
+    }
+
+    function applySlot(ctx) {
+      // Fail soft：客户端插件抛错会把 shell 留在启动页 → 每处注册独立 try/catch。
+      // 顺序：先 main（侧栏按钮 dispatch 的 key 不存在会抛错），再图标。
+      try {
+        if (occupied(ctx, 'main', 'key', 'llamacpp')) {
+          console.warn('[llamacpp] main slot key "llamacpp" 已被占用，跳过注册');
+        } else {
+          ctx.slots.inject('main', function () {
+            return ctx.slots.register({ name: 'main', key: 'llamacpp' }, Panel);
+          });
+        }
+      } catch (error) {
+        console.warn('[llamacpp] main panel registration failed', error);
+      }
+      try {
+        if (occupied(ctx, 'sidebar.panellist', 'id', 'llamacpp')) {
+          console.warn('[llamacpp] sidebar id "llamacpp" 已被占用，跳过注册');
+        } else {
+          ctx.slots.inject('sidebar.panellist', function () {
+            return ctx.slots.register(
+              { name: 'sidebar.panellist', id: 'llamacpp', order: 22, label: '本地模型' },
+              function SidebarIcon(props) {
+                var size = (props && props.size) || 18;
+                return h(Icon, { name: 'cube', size: size });
+              },
+            );
+          });
+        }
+      } catch (error) {
+        console.warn('[llamacpp] sidebar icon registration failed', error);
+      }
+    }
+
+    exports.name = 'llamacpp-panel';
+    exports.apply = applySlot;
+    // Cordis 严格注入：apply 里用到 ctx.slots 就必须声明；漏了 = 两处注册全部抛错被吞掉。
+    exports.inject = ['slots'];
+    return module.exports;
+  },
+});
+
+
+
+
+
+
+
+
