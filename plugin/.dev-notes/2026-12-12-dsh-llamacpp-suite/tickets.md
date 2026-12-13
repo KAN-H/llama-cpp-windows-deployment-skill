@@ -9,8 +9,12 @@
 | 票 | 状态 | 证据 |
 |---|---|---|
 | T01 | **done** | `check-workspace` 红→绿 + 临时副本负向对照；`pnpm install` 解析三包 |
-| T02 | **进行中** — 路由注册表 + 配置规范化 + `getStatus`；其余 18 个 handler 待迁 | 12 项 `node --test` 通过 |
-| T03–T20 | 未开始 | — |
+| T02 | **done** | 19 条路由声明式契约 + 全部 handler + 配置规范化；失败码映射与同源判定有测试 |
+| T03 | **done** | 独立壳：token、401/403/404/405/413、19 条全部挂载 |
+| T04 | **done** | DSH 适配器：默认 6 工具、`allowLaunch` 时 7 个、19 条 exact 路由、无 webServer 时仍可用 |
+| T05–T20 | 未开始 | — |
+
+当前 **49 项 `node --test` 全绿**，`pnpm test`（含 workspace 不变量）退出 0。
 
 ## 依赖图
 

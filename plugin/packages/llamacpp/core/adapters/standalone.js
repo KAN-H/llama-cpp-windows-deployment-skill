@@ -1,0 +1,71 @@
+/**
+ * Standalone HTTP adapter.
+ *
+ * Serves the same handlers as the DSH adapter over a loopback socket so the
+ * panel works with no DSH installed. Transport only: guards and status
+ * mapping live in `routes/dispatch.js` and are shared with the DSH adapter.
+ *
+ * Authentication: a token generated at start. A browser is opened with
+ * `?token=...`; the client moves it to sessionStorage and sends it in the
+ * `x-llamacpp-token` header afterwards. A GET may still carry the query token
+ * so the first paint works without a header.
+ */
+import http from 'node:http';
+
+import { handleRequest } from '../routes/dispatch.js';
+import { ROUTE_SPECS } from '../routes/registry.js';
+
+/**
+ * @param {object} core result of createCore()
+ * @param {{ token?: string }} [options]
+ * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => Promise<void>}
+ */
+export function createRequestListener(core, options = {}) {
+  const token = String(options.token || '');
+  const byPath = new Map(ROUTE_SPECS.map((spec) => [spec.path, spec]));
+
+  return async function listener(req, res) {
+    let pathname;
+    try {
+      pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+    } catch {
+      pathname = '';
+    }
+    const spec = byPath.get(pathname);
+    if (!spec) {
+      res.writeHead(404, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, error: 'not found' }));
+      return;
+    }
+    return handleRequest(core, spec, req, res, { token });
+  };
+}
+
+/**
+ * Start a loopback server.
+ *
+ * @param {{ core: object, token?: string, host?: string, port?: number }} options
+ * @returns {Promise<{ base: string, url: string, server: import('node:http').Server, close: () => Promise<void> }>}
+ */
+export async function startStandalone(options) {
+  const { core, token = '', host = '127.0.0.1', port = 0 } = options;
+  const server = http.createServer(createRequestListener(core, { token }));
+  server.keepAliveTimeout = 5000;
+
+  await new Promise((resolve, reject) => {
+    const onError = (error) => { server.off('listening', onListening); reject(error); };
+    const onListening = () => { server.off('error', onError); resolve(); };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, host);
+  });
+
+  const address = server.address();
+  const base = `http://${host}:${address.port}`;
+  return {
+    base,
+    url: token ? `${base}/?token=${encodeURIComponent(token)}` : base,
+    server,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
