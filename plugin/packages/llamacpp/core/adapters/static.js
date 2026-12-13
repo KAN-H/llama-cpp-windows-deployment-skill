@@ -25,10 +25,21 @@ function files() {
   return {
     '/': path.join(PANEL_DIR, 'panel.html'),
     '/index.html': path.join(PANEL_DIR, 'panel.html'),
-    '/panel.js': buildStandalone().file,
+    '/panel.js': standaloneBundle(),
     '/vendor/react.js': path.join(PANEL_DIR, 'vendor', 'react.production.min.js'),
     '/vendor/react-dom.js': path.join(PANEL_DIR, 'vendor', 'react-dom.production.min.js'),
   };
+}
+
+/**
+ * The derived bundle is built once per process. Rebuilding per request would
+ * rewrite a ~190 KB file on every page load and let two concurrent responses
+ * race on the same path.
+ */
+let cachedStandalone = '';
+function standaloneBundle() {
+  if (!cachedStandalone) cachedStandalone = buildStandalone().file;
+  return cachedStandalone;
 }
 
 /**

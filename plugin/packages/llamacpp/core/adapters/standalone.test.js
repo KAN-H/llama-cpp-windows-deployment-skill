@@ -235,3 +235,15 @@ test('no path outside the whitelist is readable', async () => {
     }
   });
 });
+
+test('repeated asset requests stay identical and do not race', async () => {
+  await withServer(makeCore(), async (server) => {
+    const [a, b] = await Promise.all([
+      request(server.base, 'GET', '/panel.js'),
+      request(server.base, 'GET', '/panel.js'),
+    ]);
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    assert.equal(a.text, b.text, 'the derived bundle must not change between requests');
+  });
+});
