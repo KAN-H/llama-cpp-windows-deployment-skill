@@ -457,6 +457,114 @@ test('standalone startup leaves unrelated working-directory job data untouched',
   }
 });
 
+test('jobs run over HTTP: submit, poll by :id, read the log, and 404/400 for bad ids', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'llamacpp-jobs-http-'));
+  try {
+    const launcherRoot = path.join(dataDir, 'deploy');
+    fs.mkdirSync(launcherRoot, { recursive: true });
+    const core = createCore({
+      config: { launcherRoot, userDataDir: path.join(dataDir, 'data'), allowLauncherWrites: true, routerApiKey: 'fixture-key' },
+      services: {
+        targetAvailable: () => false,
+        installLlamaCpp: async ({ progress, log }) => {
+          progress({ phase: 'download', pct: 50, detail: 'a.zip' });
+          log('fixture download');
+          return { ok: true, version: 'v', build: 'b1', variant: 'cpu', assets: ['a.zip'] };
+        },
+      },
+    });
+    await withServer(core, async (server) => {
+      const created = await request(server.base, 'POST', '/api/dsh-llamacpp/jobs', {
+        headers: post, body: { kind: 'download-llamacpp', input: { variant: 'cpu' } },
+      });
+      assert.equal(created.status, 200);
+      const id = created.json.job.id;
+
+      let job = null;
+      for (let i = 0; i < 200; i += 1) {
+        const res = await request(server.base, 'GET', `/api/dsh-llamacpp/jobs/${id}`, { headers: authed });
+        assert.equal(res.status, 200);
+        job = res.json.job;
+        if (job.state === 'succeeded') break;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.equal(job.state, 'succeeded');
+      assert.equal(job.result.build, 'b1');
+
+      const logRes = await request(server.base, 'GET', `/api/dsh-llamacpp/jobs/${id}/log?tail=20`, { headers: authed });
+      assert.equal(logRes.status, 200);
+      assert.match(logRes.json.lines.join('\n'), /fixture download/);
+
+      const list = await request(server.base, 'GET', '/api/dsh-llamacpp/jobs', { headers: authed });
+      assert.equal(list.json.jobs.length, 1);
+
+      assert.equal((await request(server.base, 'GET', '/api/dsh-llamacpp/jobs/no-such-job', { headers: authed })).status, 404);
+      assert.equal((await request(server.base, 'GET', '/api/dsh-llamacpp/jobs/..%2Fescape', { headers: authed })).status, 400);
+      assert.equal((await request(server.base, 'POST', `/api/dsh-llamacpp/jobs/${id}/cancel`, { headers: post, body: {} })).status, 409);
+    });
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('setup routes answer over HTTP and keep the write/launch switches', async () => {
+  const core = makeCore({
+    collectSetupState: async () => ({ ok: true, nextStep: 'install-llamacpp', steps: [], capabilities: {} }),
+    detectEnvironment: async () => ({ ok: true, recommendation: { variant: 'cpu' }, warnings: [] }),
+  });
+  await withServer(core, async (server) => {
+    const state = await request(server.base, 'GET', '/api/dsh-llamacpp/setup/state', { headers: authed });
+    assert.equal(state.status, 200);
+    assert.equal(state.json.nextStep, 'install-llamacpp');
+
+    const detect = await request(server.base, 'POST', '/api/dsh-llamacpp/setup/detect', { headers: post, body: {} });
+    assert.equal(detect.status, 200);
+    assert.equal(detect.json.recommendation.variant, 'cpu');
+
+    const install = await request(server.base, 'POST', '/api/dsh-llamacpp/setup/install-llamacpp', {
+      headers: post, body: { variant: 'cpu' },
+    });
+    assert.equal(install.status, 403);
+    assert.equal(install.json.code, 'write_disabled');
+
+    const router = await request(server.base, 'POST', '/api/dsh-llamacpp/setup/start-router', { headers: post, body: {} });
+    assert.equal(router.status, 403);
+    assert.equal(router.json.code, 'launch_disabled');
+
+    const smoke = await request(server.base, 'POST', '/api/dsh-llamacpp/setup/smoke', { headers: post, body: {} });
+    assert.equal(smoke.status, 403);
+    assert.equal(smoke.json.code, 'launch_disabled');
+
+    const missingHeader = await request(server.base, 'POST', '/api/dsh-llamacpp/setup/detect', { headers: authed, body: {} });
+    assert.equal(missingHeader.status, 403);
+  });
+});
+
+test('profile-append dry-run is reachable over HTTP while apply needs the write switch', async () => {
+  const calls = [];
+  const core = makeCore({
+    appendProfilePatch: (options) => {
+      calls.push(options);
+      return { ok: true, dryRun: options.apply !== true, applied: options.apply === true, diff: [] };
+    },
+  });
+  await withServer(core, async (server) => {
+    const dry = await request(server.base, 'POST', '/api/dsh-llamacpp/setup/profile-append', {
+      headers: post, body: { profilePath: 'C:/profile/cordis.patch.yml' },
+    });
+    assert.equal(dry.status, 200);
+    assert.equal(dry.json.dryRun, true);
+    assert.equal(calls[0].profilePath, 'C:/profile/cordis.patch.yml');
+
+    const apply = await request(server.base, 'POST', '/api/dsh-llamacpp/setup/profile-append', {
+      headers: post, body: { profilePath: 'C:/profile/cordis.patch.yml', apply: true },
+    });
+    assert.equal(apply.status, 403);
+    assert.equal(apply.json.code, 'write_disabled');
+    assert.equal(calls.length, 1);
+  });
+});
+
 test('standalone launcher writes require an explicit CLI opt-in', async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'llamacpp-writes-'));
   const entry = fileURLToPath(new URL('../../bin/serve.mjs', import.meta.url));

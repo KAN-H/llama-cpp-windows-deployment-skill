@@ -13,9 +13,13 @@
  * files, ports, router HTTP). They are injected through `services` so tests
  * can replace any one of them without a subprocess.
  */
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { normalizeConfig } from './config.js';
+import { createJobRunner } from './jobs/runner.js';
+import { createJobStore } from './jobs/store.js';
 import { ROUTE_SPECS, actionStatus, paramStatus } from './routes/registry.js';
 import { BOUNDARIES, CAPABILITY_NOTES, FLAG_MAP, MENU_MAP } from '../lib/capabilities.js';
 import {
@@ -26,13 +30,26 @@ import {
 import { createLogger, tailLines } from '../lib/log.js';
 import { launchWithChoice, readLaunchMenus } from '../lib/menus.js';
 import { applyParamAndRebuild, applyParamChange, planParamChange } from '../lib/params.js';
-import { collectStatus, summarizeStatus } from '../lib/probe.js';
+import { collectStatus, httpGetJson, summarizeStatus, tcpProbe } from '../lib/probe.js';
 import { listPortOwners, stopPortService } from '../lib/procs.js';
 import { readDoc, readFreshness, readIni, readInventory } from '../lib/readers.js';
 import { listRouterModels, loadRouterModel, unloadRouterModel, wakeRouterModel } from '../lib/router.js';
 import { applyRouterKnob, planRouterKnob, readRouterKnobs } from '../lib/router-knobs.js';
+import { buildLlamaCpp } from '../lib/setup/build.js';
+import { detectEnvironment } from '../lib/setup/detect.js';
+import { installLlamaCpp } from '../lib/setup/install-llamacpp.js';
+import { importModel, planModelImport } from '../lib/setup/models.js';
+import { installPayload, probeLauncherContract } from '../lib/setup/payload.js';
+import { appendProfilePatch } from '../lib/setup/profile.js';
+import { runInferenceSmoke, startManagedRouter } from '../lib/setup/router.js';
+import { collectSetupState, readChatDir } from '../lib/setup/state.js';
 
 const STATUS_CACHE_MS = 1500;
+
+/** Kinds the jobs route accepts; each maps to one handler below. */
+const SETUP_JOB_KINDS = ['download-llamacpp', 'build-llamacpp', 'install-payload', 'apply-update'];
+const JOB_ID_RE = /^[A-Za-z0-9._-]+$/;
+const APPLY_UPDATE_ARGS = ['--fix-moe', '--accept-new', '--yes'];
 
 /**
  * @param {{ config?: object, services?: object }} [options]
@@ -72,6 +89,21 @@ export function createCore(options = {}) {
     planRouterKnob,
     applyRouterKnob,
     tailLines,
+    // setup wizard (T11–T15)
+    probePort: tcpProbe,
+    httpGetJson,
+    detectEnvironment,
+    installLlamaCpp,
+    probeLauncherContract,
+    installPayload,
+    buildLlamaCpp,
+    appendProfilePatch,
+    importModel,
+    planModelImport,
+    readChatDir,
+    collectSetupState,
+    startManagedRouter,
+    runInferenceSmoke,
     ...given,
   };
 
@@ -358,11 +390,13 @@ export function createCore(options = {}) {
         exists: tail.exists, bytes: tail.bytes, lines: tail.lines, error: tail.error,
       });
     }
-    const own = deps.tailLines(cfg.logPath, 120);
-    files.push({
-      id: 'plugin', label: 'plugin log', path: cfg.logPath,
-      exists: own.exists, bytes: own.bytes, lines: own.lines, error: own.error,
-    });
+    if (cfg.logPath) {
+      const own = deps.tailLines(cfg.logPath, 120);
+      files.push({
+        id: 'plugin', label: 'plugin log', path: cfg.logPath,
+        exists: own.exists, bytes: own.bytes, lines: own.lines, error: own.error,
+      });
+    }
     return { ok: true, logs: { generatedAt: new Date().toISOString(), files, configured: cfg.logFiles.length } };
   }
 
@@ -584,6 +618,386 @@ export function createCore(options = {}) {
     });
   }
 
+  // ------------------------------------------------------- setup wizard / jobs
+
+  /** Records live next to jobs: explicit userDataDir, else under the deployment, else tmp. */
+  function userDataDir() {
+    if (cfg.userDataDir) return path.resolve(cfg.userDataDir);
+    const r = root();
+    if (r) return path.join(r, '.llamacpp-panel');
+    return path.join(os.tmpdir(), 'llamacpp-panel');
+  }
+
+  function writeRecord(name, record) {
+    try {
+      const dir = userDataDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, name);
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, 'utf8');
+      fs.renameSync(tmp, file);
+      return true;
+    } catch (error) {
+      log(`record write failed name=${name} error=${String(error?.message ?? error)}`);
+      return false;
+    }
+  }
+
+  let jobs = null;
+
+  /** Lazily created so read-only deployments never touch the jobs directory. */
+  function ensureJobs() {
+    if (jobs) return jobs;
+    const store = createJobStore({ dir: path.join(userDataDir(), 'jobs') });
+    store.recover();
+    const jobHandlers = {
+      'download-llamacpp': async ({ input, signal, progress, log: jobLog }) => {
+        const result = await deps.installLlamaCpp({
+          launcherRoot: root(),
+          pythonPath: cfg.pythonPath,
+          ports: cfg.ports,
+          input,
+          signal,
+          progress,
+          log: jobLog,
+        });
+        writeRecord('install-record.json', {
+          source: 'download',
+          version: result.version ?? null,
+          build: result.build ?? null,
+          tag: result.tag ?? null,
+          variant: result.variant ?? null,
+          assets: result.assets ?? [],
+          installedAt: new Date().toISOString(),
+        });
+        cache = { at: 0, payload: null };
+        return result;
+      },
+      'build-llamacpp': async ({ input, signal, progress, log: jobLog }) => {
+        const result = await deps.buildLlamaCpp({
+          launcherRoot: root(),
+          input,
+          signal,
+          progress,
+          log: jobLog,
+        });
+        writeRecord('install-record.json', {
+          source: result.source === 'imported' ? 'imported' : 'build',
+          version: result.version ?? null,
+          build: null,
+          variant: result.variant ?? null,
+          installedAt: new Date().toISOString(),
+        });
+        cache = { at: 0, payload: null };
+        return result;
+      },
+      'install-payload': async ({ input, progress, log: jobLog }) => {
+        progress({ phase: 'install', pct: 30 });
+        const result = deps.installPayload({
+          launcherRoot: root(),
+          apply: true,
+          force: input?.force === true,
+        });
+        if (result.ok !== true) {
+          const failure = new Error(result.error || '安装启动器载荷失败');
+          failure.code = result.code || 'install_payload_failed';
+          failure.detail = result;
+          throw failure;
+        }
+        jobLog(`payload ${result.changed?.length ?? 0} changed, ${result.unchanged?.length ?? 0} unchanged`);
+        progress({ phase: 'done', pct: 99 });
+        cache = { at: 0, payload: null };
+        return result;
+      },
+      'apply-update': async ({ progress, log: jobLog }) => {
+        progress({ phase: 'update', pct: 20 });
+        const result = await deps.runHubCommand({
+          root: root(),
+          entryScript: cfg.entryScript,
+          pythonPath: cfg.pythonPath,
+          args: APPLY_UPDATE_ARGS,
+          timeoutMs: Math.max(cfg.timeoutMs, 180000),
+          maxOutputChars: Math.max(cfg.maxOutputChars, 60000),
+        });
+        const lines = String(result.text || '').split(/\r?\n/).filter((line) => line.trim());
+        for (const line of lines.slice(-40)) jobLog(line);
+        if (!result.ok) {
+          const failure = new Error(`更新启动器 / 生成 models-config.ini 失败（exit ${result.exitCode ?? 'null'}）：${lines[0] || result.error || '无输出'}`);
+          failure.code = result.exitCode === 2 ? 'needs_confirm' : 'apply_update_failed';
+          failure.hint = result.exitCode === 2
+            ? '启动器要求确认新模型（DEC-001）：去菜单窗口确认参数画像，或补 model-profiles.json 后重试。'
+            : '查看作业日志最后几行（常见：模型目录权限、载荷不是最新版）。';
+          failure.detail = { exitCode: result.exitCode, tail: lines.slice(-15).join('\n') };
+          throw failure;
+        }
+        progress({ phase: 'done', pct: 99 });
+        cache = { at: 0, payload: null };
+        return { ok: true, exitCode: result.exitCode, elapsedMs: result.elapsedMs, tail: lines.slice(-15).join('\n') };
+      },
+    };
+    jobs = createJobRunner({ store, handlers: jobHandlers });
+    return jobs;
+  }
+
+  function pickFields(source, keys) {
+    const out = {};
+    if (!source || typeof source !== 'object') return out;
+    for (const key of keys) {
+      const value = source[key];
+      if (value !== undefined && value !== null && value !== '') out[key] = value;
+    }
+    return out;
+  }
+
+  /** Validate + permission-gate a setup job, then enqueue it. Plain result, no throw. */
+  function submitSetupJob(kind, rawInput) {
+    if (!SETUP_JOB_KINDS.includes(kind)) {
+      return { ok: false, code: 'job_kind_unknown', error: `不支持的作业类型：${kind || '(空)'}` };
+    }
+    if (!cfg.allowLauncherWrites) {
+      return { ok: false, code: 'write_disabled', error: `allowLauncherWrites=false: refusing to run ${kind}` };
+    }
+    if (!root()) return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    if (kind === 'download-llamacpp') {
+      const jobInput = pickFields(rawInput, ['variant', 'build']);
+      if (jobInput.variant !== undefined && !['auto', 'cpu', 'cuda'].includes(jobInput.variant)) {
+        return { ok: false, code: 'bad_request', error: 'variant 只能是 auto / cpu / cuda' };
+      }
+      if (jobInput.build !== undefined) jobInput.build = String(jobInput.build);
+      return { ok: true, job: ensureJobs().submit(kind, jobInput) };
+    }
+    if (kind === 'build-llamacpp') {
+      const jobInput = pickFields(rawInput, ['sourceDir', 'variant', 'arch', 'jobs', 'buildDir', 'importFrom']);
+      if (!jobInput.sourceDir && !jobInput.importFrom) {
+        return {
+          ok: false, code: 'bad_request',
+          error: '需要 sourceDir（llama.cpp 源码目录）或 importFrom（已有 llama-server.exe 所在目录）',
+        };
+      }
+      if (jobInput.variant !== undefined && !['cpu', 'cuda'].includes(jobInput.variant)) {
+        return { ok: false, code: 'bad_request', error: 'variant 只能是 cpu / cuda' };
+      }
+      return { ok: true, job: ensureJobs().submit(kind, jobInput) };
+    }
+    if (kind === 'apply-update') {
+      return { ok: true, job: ensureJobs().submit(kind, {}) };
+    }
+    return { ok: true, job: ensureJobs().submit(kind, { force: rawInput?.force === true }) };
+  }
+
+  function jobIdOf(input) {
+    if (typeof input === 'string') return input;
+    if (input && typeof input === 'object') {
+      if (typeof input.id === 'string') return input.id;
+      if (input.params && typeof input.params.id === 'string') return input.params.id;
+    }
+    return '';
+  }
+
+  function queryValue(query, key) {
+    if (!query) return undefined;
+    if (typeof query.get === 'function') return query.get(key) ?? undefined;
+    if (typeof query === 'object') return query[key];
+    return undefined;
+  }
+
+  const listJobs = () => safe(async () => ({
+    ok: true,
+    jobs: ensureJobs().list().slice().reverse(),
+  }));
+
+  const submitJob = (input) => safe(async () => {
+    const payload = input && typeof input === 'object' ? input : {};
+    const kind = String(payload.kind || '');
+    const jobInput = payload.input && typeof payload.input === 'object' ? payload.input : {};
+    const result = submitSetupJob(kind, jobInput);
+    if (result.ok) log(`job submit kind=${kind} id=${result.job.id}`);
+    return result;
+  });
+
+  const getJob = (input) => safe(async () => {
+    const id = jobIdOf(input);
+    if (!id) return { ok: false, code: 'bad_request', error: '缺少作业 id' };
+    if (!JOB_ID_RE.test(id)) return { ok: false, code: 'bad_request', error: '作业 id 非法' };
+    const job = ensureJobs().get(id);
+    if (!job) return { ok: false, code: 'not_found', error: `找不到作业：${id}` };
+    return { ok: true, job };
+  });
+
+  const cancelJob = (input) => safe(async () => {
+    const id = jobIdOf(input);
+    if (!id) return { ok: false, code: 'bad_request', error: '缺少作业 id' };
+    if (!JOB_ID_RE.test(id)) return { ok: false, code: 'bad_request', error: '作业 id 非法' };
+    const result = ensureJobs().cancel(id);
+    log(`job cancel id=${id} ok=${result.ok}`);
+    return result;
+  });
+
+  const getJobLog = (input) => safe(async () => {
+    const id = jobIdOf(input);
+    if (!id) return { ok: false, code: 'bad_request', error: '缺少作业 id' };
+    if (!JOB_ID_RE.test(id)) return { ok: false, code: 'bad_request', error: '作业 id 非法' };
+    const runner = ensureJobs();
+    const job = runner.get(id);
+    if (!job) return { ok: false, code: 'not_found', error: `找不到作业：${id}` };
+    const rawTail = Math.trunc(Number(queryValue(input?.query, 'tail')));
+    const tail = Number.isFinite(rawTail) && rawTail > 0 ? Math.min(rawTail, 2000) : 200;
+    const logResult = runner.readLog(id, tail);
+    return {
+      ok: true,
+      id,
+      state: job.state,
+      lines: logResult.ok ? logResult.lines : [],
+      total: logResult.total || 0,
+      logError: logResult.ok ? null : (logResult.error || 'log unavailable'),
+    };
+  });
+
+  const getSetupState = () => safe(async () => {
+    const r = root();
+    const state = await deps.collectSetupState({
+      launcherRoot: r,
+      userDataDir: userDataDir(),
+      routerBase: cfg.routerBase,
+      routerPort: cfg.ports.router,
+      probePort: deps.probePort,
+      getJson: deps.httpGetJson,
+      probeContract: r
+        ? () => deps.probeLauncherContract({ launcherRoot: r, pythonPath: cfg.pythonPath })
+        : undefined,
+    });
+    return {
+      ...state,
+      capabilities: { allowLaunch: cfg.allowLaunch, allowLauncherWrites: cfg.allowLauncherWrites },
+      profilePath: cfg.profilePath || null,
+    };
+  });
+
+  const detectSetup = () => safe(async () => {
+    const result = await deps.detectEnvironment({ launcherRoot: root(), ports: cfg.ports });
+    log(`setup detect recommendation=${result.recommendation?.variant || '-'} warnings=${(result.warnings || []).length}`);
+    return result;
+  });
+
+  const installLlamaCppJob = (input) => safe(async () => {
+    const payload = input && typeof input === 'object' ? input : {};
+    const result = submitSetupJob('download-llamacpp', payload);
+    if (result.ok) log(`setup install-llamacpp job=${result.job.id}`);
+    return result;
+  });
+
+  const buildLlamaCppJob = (input) => safe(async () => {
+    const payload = input && typeof input === 'object' ? input : {};
+    const result = submitSetupJob('build-llamacpp', payload);
+    if (result.ok) log(`setup build-llamacpp job=${result.job.id}`);
+    return result;
+  });
+
+  const installPayloadAction = (input) => safe(async () => {
+    const payload = input && typeof input === 'object' ? input : {};
+    const r = root();
+    if (!r) return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    if (payload.apply !== true) {
+      const plan = deps.installPayload({ launcherRoot: r, apply: false });
+      log(`setup install-payload dry-run ok=${plan.ok} conflicts=${plan.conflicts?.length ?? 0}`);
+      return { ...plan, dryRun: true, applied: false };
+    }
+    const result = submitSetupJob('install-payload', { force: payload.force === true });
+    if (result.ok) log(`setup install-payload job=${result.job.id}`);
+    return result;
+  });
+
+  const profileAppend = (input) => safe(async () => {
+    const payload = input && typeof input === 'object' ? input : {};
+    const apply = payload.apply === true;
+    const profilePath = String(payload.profilePath || cfg.profilePath || '').trim();
+    if (!profilePath) {
+      return { ok: false, code: 'bad_request', error: '缺少 profilePath（DSH profile 的 cordis.patch.yml 路径）' };
+    }
+    if (apply && !cfg.allowLauncherWrites) {
+      return { ok: false, code: 'write_disabled', error: 'allowLauncherWrites=false: refusing to modify the DSH profile' };
+    }
+    const options = { profilePath, apply };
+    if (typeof payload.expectedSha === 'string' && payload.expectedSha) options.expectedSha = payload.expectedSha;
+    const result = deps.appendProfilePatch(options);
+    log(`setup profile-append apply=${apply} ok=${result.ok}`);
+    return result;
+  });
+
+  const importModelAction = (input) => safe(async () => {
+    const payload = input && typeof input === 'object' ? input : {};
+    const r = root();
+    if (!r) return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    const source = typeof payload.source === 'string' ? payload.source.trim() : '';
+    if (!source) return { ok: false, code: 'bad_request', error: '缺少 source（GGUF 文件或包含它的目录）' };
+    const explicitChatDir = typeof payload.chatDir === 'string' ? payload.chatDir.trim() : '';
+    const chatDir = explicitChatDir || deps.readChatDir(r);
+    if (payload.plan === true) {
+      return deps.planModelImport({ source, chatDir });
+    }
+    if (!cfg.allowLauncherWrites) {
+      return { ok: false, code: 'write_disabled', error: 'allowLauncherWrites=false: refusing to copy a model into the deployment folder' };
+    }
+    const result = deps.importModel({ source, chatDir });
+    log(`setup import-model source=${path.basename(source)} ok=${result.ok}`);
+    return result;
+  });
+
+  const startRouter = (input) => safe(async () => {
+    if (!cfg.allowLaunch) return { ok: false, code: 'launch_disabled', error: 'allowLaunch=false: refusing to start the Router' };
+    const r = root();
+    if (!r) return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    const payload = input && typeof input === 'object' ? input : {};
+    const port = payload.port === undefined ? cfg.ports.router : Math.trunc(Number(payload.port));
+    if (!(port > 0 && port < 65536)) return { ok: false, code: 'bad_port', error: `端口无效：${payload.port}` };
+    const host = payload.host === undefined ? '127.0.0.1' : String(payload.host);
+    if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
+      return { ok: false, code: 'bad_request', error: 'Router 只允许绑定回环地址（127.0.0.1 / localhost / ::1）' };
+    }
+    const baseUrl = `http://${host === 'localhost' ? '127.0.0.1' : host}:${port}`;
+    // A healthy router already on the port is reused instead of failing with port_busy.
+    const health = await deps.httpGetJson(`${baseUrl}/health`, { timeoutMs: 1500 });
+    if (health.ok && (health.json?.status === undefined || health.json?.status === 'ok')) {
+      return {
+        ok: true, reused: true, alreadyRunning: true, pid: null, port, host, baseUrl,
+        startedAt: null, health: { ok: true, status: health.status },
+      };
+    }
+    const result = await deps.startManagedRouter(
+      { launcherRoot: r, port, host, userDataDir: userDataDir() },
+      { probePort: deps.probePort, waitHealth: deps.waitHealth, killTree: deps.killTree },
+    );
+    log(`setup start-router port=${port} ok=${result.ok}`);
+    if (result.ok) cache = { at: 0, payload: null };
+    return result;
+  });
+
+  const runSmokeTest = (input) => safe(async () => {
+    if (!cfg.allowLaunch) return { ok: false, code: 'launch_disabled', error: 'allowLaunch=false: refusing to run the inference smoke test' };
+    const payload = input && typeof input === 'object' ? input : {};
+    const base = typeof payload.routerBase === 'string' && payload.routerBase.trim()
+      ? payload.routerBase.trim().replace(/\/+$/, '')
+      : cfg.routerBase;
+    const key = await resolveRouterKey();
+    const result = await deps.runInferenceSmoke({
+      routerBase: base,
+      model: typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : undefined,
+      apiKey: key.value,
+      timeoutMs: Math.max(cfg.timeoutMs, 120000),
+    });
+    log(`setup smoke ok=${result.ok} model=${result.model ?? '-'} ms=${result.elapsedMs ?? '-'}`);
+    if (result.ok) {
+      writeRecord('smoke.json', {
+        ok: true,
+        model: result.model,
+        reply: result.reply,
+        elapsedMs: result.elapsedMs ?? null,
+        at: new Date().toISOString(),
+      });
+    }
+    return result;
+  });
+
   return {
     config: cfg,
     capabilities: capabilities(),
@@ -611,6 +1025,20 @@ export function createCore(options = {}) {
       applyRouterKnob: applyRouterKnobHandler,
       getPortOwners,
       stopService,
+      listJobs,
+      submitJob,
+      getJob,
+      cancelJob,
+      getJobLog,
+      getSetupState,
+      detectSetup,
+      installLlamaCppJob,
+      buildLlamaCppJob,
+      installPayloadAction,
+      profileAppend,
+      importModelAction,
+      startRouter,
+      runSmokeTest,
     },
   };
 }

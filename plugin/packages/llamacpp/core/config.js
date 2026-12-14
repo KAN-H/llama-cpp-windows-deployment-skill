@@ -64,5 +64,6 @@ export function normalizeConfig(config) {
     logFiles: Array.isArray(raw.logFiles) ? raw.logFiles.filter((f) => typeof f === 'string' && f.trim()) : [],
     logPath: str(raw.logPath),
     userDataDir: str(raw.userDataDir),
+    profilePath: str(raw.profilePath),
   };
 }

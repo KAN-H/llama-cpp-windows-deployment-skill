@@ -29,19 +29,39 @@ const EXPECTED = [
   ['service-stop', 'POST', '/api/dsh-llamacpp/service/stop'],
 ];
 
-test('route registry exposes exactly the 19 agreed routes', () => {
-  assert.equal(ROUTE_SPECS.length, 19);
+test('the first 19 routes keep their original ids, methods and paths', () => {
   assert.deepEqual(
-    ROUTE_SPECS.map((r) => [r.id, r.method, r.path]),
+    ROUTE_SPECS.slice(0, 19).map((r) => [r.id, r.method, r.path]),
     EXPECTED,
   );
 });
 
-test('route ids and paths are unique', () => {
+test('the registry appends the jobs and setup routes without touching the legacy ones', () => {
+  const appended = ROUTE_SPECS.slice(19).map((r) => [r.id, r.method, r.path]);
+  assert.deepEqual(appended, [
+    ['jobs-list', 'GET', '/api/dsh-llamacpp/jobs'],
+    ['jobs-submit', 'POST', '/api/dsh-llamacpp/jobs'],
+    ['job-get', 'GET', '/api/dsh-llamacpp/jobs/:id'],
+    ['job-cancel', 'POST', '/api/dsh-llamacpp/jobs/:id/cancel'],
+    ['job-log', 'GET', '/api/dsh-llamacpp/jobs/:id/log'],
+    ['setup-state', 'GET', '/api/dsh-llamacpp/setup/state'],
+    ['setup-detect', 'POST', '/api/dsh-llamacpp/setup/detect'],
+    ['setup-install-llamacpp', 'POST', '/api/dsh-llamacpp/setup/install-llamacpp'],
+    ['setup-build-llamacpp', 'POST', '/api/dsh-llamacpp/setup/build-llamacpp'],
+    ['setup-install-payload', 'POST', '/api/dsh-llamacpp/setup/install-payload'],
+    ['setup-profile-append', 'POST', '/api/dsh-llamacpp/setup/profile-append'],
+    ['setup-import-model', 'POST', '/api/dsh-llamacpp/setup/import-model'],
+    ['setup-start-router', 'POST', '/api/dsh-llamacpp/setup/start-router'],
+    ['setup-smoke', 'POST', '/api/dsh-llamacpp/setup/smoke'],
+  ]);
+  assert.equal(ROUTE_SPECS.length, 33);
+});
+
+test('route ids and method+path pairs are unique', () => {
   const ids = new Set(ROUTE_SPECS.map((r) => r.id));
-  const paths = new Set(ROUTE_SPECS.map((r) => r.path));
+  const pairs = new Set(ROUTE_SPECS.map((r) => `${r.method} ${r.path}`));
   assert.equal(ids.size, ROUTE_SPECS.length);
-  assert.equal(paths.size, ROUTE_SPECS.length);
+  assert.equal(pairs.size, ROUTE_SPECS.length);
 });
 
 test('every route declares which guard it needs', () => {

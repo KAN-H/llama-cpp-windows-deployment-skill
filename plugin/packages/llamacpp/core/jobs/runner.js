@@ -52,9 +52,12 @@ export function createJobRunner({ store, handlers }) {
     } catch (error) {
       const aborted = controller.signal.aborted;
       const code = aborted ? 'cancelled' : (error?.code || 'failed');
+      const failure = { code, message: String(error?.message ?? error) };
+      if (!aborted && error?.hint) failure.hint = String(error.hint);
+      if (!aborted && error?.detail && typeof error.detail === 'object') failure.detail = error.detail;
       store.finish(job.id, {
         state: aborted ? 'cancelled' : 'failed',
-        error: aborted ? null : { code, message: String(error?.message ?? error) },
+        error: aborted ? null : failure,
       });
       store.appendLog(job.id, aborted ? 'cancelled' : `failed: ${String(error?.message ?? error)}`);
     } finally {

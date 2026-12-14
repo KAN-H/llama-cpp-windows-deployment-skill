@@ -11,7 +11,7 @@ import { actionStatus, paramStatus } from './registry.js';
 
 export const MAX_BODY = 16 * 1024;
 
-function send(res, status, payload) {
+export function sendJson(res, status, payload) {
   const body = JSON.stringify(redactDeep(payload ?? {}));
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
@@ -19,6 +19,8 @@ function send(res, status, payload) {
   });
   res.end(body);
 }
+
+const send = sendJson;
 
 function readJson(req) {
   return new Promise((resolve, reject) => {
@@ -67,6 +69,7 @@ export function statusFor(spec, result) {
     // noisy in the browser console.
     if (spec.id === 'inventory') return 503;
     if (spec.id === 'ini' || spec.id === 'docs') return 404;
+    if (spec.id === 'job-get' || spec.id === 'job-log') return result.code === 'not_found' ? 404 : 400;
     return 200;
   }
   return 200;
@@ -85,10 +88,11 @@ function queryOf(req) {
  * @param {object} spec ROUTE_SPECS entry
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
- * @param {{ token?: string }} [options] token = '' disables the token check (DSH relies on its own origin+header guards)
+ * @param {{ token?: string, params?: Record<string, string> }} [options] token = '' disables the token check (DSH relies on its own origin+header guards)
  */
 export async function handleRequest(core, spec, req, res, options = {}) {
   const token = String(options.token || '');
+  const params = options.params && typeof options.params === 'object' ? options.params : {};
   try {
     const methodOk = req.method === spec.method || (spec.method === 'GET' && req.method === 'HEAD');
     if (!methodOk) return send(res, 405, { ok: false, error: `${spec.method} only` });
@@ -114,9 +118,13 @@ export async function handleRequest(core, spec, req, res, options = {}) {
     if (spec.id === 'docs') {
       result = await handler(queryOf(req).get('name') || '');
     } else if (spec.method === 'POST') {
-      result = await handler(await readJson(req));
+      const body = await readJson(req);
+      // Route params win over a body field of the same name.
+      result = await handler(Object.keys(params).length ? { ...body, params } : body);
     } else {
-      result = await handler();
+      // GET handlers that need `:id` or `?tail=` read them from this context;
+      // the older zero-argument handlers simply ignore it.
+      result = await handler({ params, query: queryOf(req) });
     }
     return send(res, statusFor(spec, result), result);
   } catch (error) {

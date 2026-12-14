@@ -31,6 +31,24 @@ export const ROUTE_SPECS = [
   { id: 'router-knob-apply', method: 'POST', path: '/api/dsh-llamacpp/router-knob/apply', guard: 'action', handler: 'applyRouterKnob' },
   { id: 'port-owners', method: 'GET', path: '/api/dsh-llamacpp/port-owners', guard: 'read', handler: 'getPortOwners' },
   { id: 'service-stop', method: 'POST', path: '/api/dsh-llamacpp/service/stop', guard: 'action', handler: 'stopService' },
+
+  // ---- jobs (spec §5.1/§5.3): queued work with persisted progress + log ----
+  { id: 'jobs-list', method: 'GET', path: '/api/dsh-llamacpp/jobs', guard: 'read', handler: 'listJobs' },
+  { id: 'jobs-submit', method: 'POST', path: '/api/dsh-llamacpp/jobs', guard: 'action', handler: 'submitJob' },
+  { id: 'job-get', method: 'GET', path: '/api/dsh-llamacpp/jobs/:id', guard: 'read', handler: 'getJob' },
+  { id: 'job-cancel', method: 'POST', path: '/api/dsh-llamacpp/jobs/:id/cancel', guard: 'action', handler: 'cancelJob' },
+  { id: 'job-log', method: 'GET', path: '/api/dsh-llamacpp/jobs/:id/log', guard: 'read', handler: 'getJobLog' },
+
+  // ---- setup wizard (T11–T15): zero-to-ready on an empty machine ----
+  { id: 'setup-state', method: 'GET', path: '/api/dsh-llamacpp/setup/state', guard: 'read', handler: 'getSetupState' },
+  { id: 'setup-detect', method: 'POST', path: '/api/dsh-llamacpp/setup/detect', guard: 'action', handler: 'detectSetup' },
+  { id: 'setup-install-llamacpp', method: 'POST', path: '/api/dsh-llamacpp/setup/install-llamacpp', guard: 'action', handler: 'installLlamaCppJob' },
+  { id: 'setup-build-llamacpp', method: 'POST', path: '/api/dsh-llamacpp/setup/build-llamacpp', guard: 'action', handler: 'buildLlamaCppJob' },
+  { id: 'setup-install-payload', method: 'POST', path: '/api/dsh-llamacpp/setup/install-payload', guard: 'action', handler: 'installPayloadAction' },
+  { id: 'setup-profile-append', method: 'POST', path: '/api/dsh-llamacpp/setup/profile-append', guard: 'action', handler: 'profileAppend' },
+  { id: 'setup-import-model', method: 'POST', path: '/api/dsh-llamacpp/setup/import-model', guard: 'action', handler: 'importModelAction' },
+  { id: 'setup-start-router', method: 'POST', path: '/api/dsh-llamacpp/setup/start-router', guard: 'action', handler: 'startRouter' },
+  { id: 'setup-smoke', method: 'POST', path: '/api/dsh-llamacpp/setup/smoke', guard: 'action', handler: 'runSmokeTest' },
 ];
 
 /** Failure code -> HTTP status for `action` guards. */
@@ -39,10 +57,13 @@ export function actionStatus(code) {
   if (['launch_disabled', 'write_disabled', 'stop_not_verified', 'key_missing', 'auth_failed'].includes(value)) return 403;
   if (['bad_request', 'bad_port', 'choice_invalid', 'target_not_interactive', 'target_unknown',
     'model_required', 'launcher_root_missing', 'registry_missing', 'bat_missing',
-    'write_failed', 'command_failed', 'key_unknown', 'not_integer', 'invalid_value'].includes(value)) return 400;
-  if (value === 'model_not_found') return 404;
-  if (value === 'router_rejected' || value === 'out_of_range') return 409;
-  if (['router_unreachable', 'router_error', 'stop_failed', 'owner_query_failed', 'launch_failed', 'wrapper_write_failed'].includes(value)) return 502;
+    'write_failed', 'command_failed', 'key_unknown', 'not_integer', 'invalid_value',
+    'job_kind_unknown'].includes(value)) return 400;
+  if (['model_not_found', 'not_found'].includes(value)) return 404;
+  if (['router_rejected', 'out_of_range', 'too_late', 'port_busy', 'model_exists', 'missing_shard',
+    'payload_conflict', 'profile_conflict', 'profile_changed'].includes(value)) return 409;
+  if (['router_unreachable', 'router_error', 'router_unhealthy', 'stop_failed', 'owner_query_failed',
+    'launch_failed', 'wrapper_write_failed', 'profile_verify_failed', 'copy_failed', 'spawn_failed'].includes(value)) return 502;
   return 400;
 }
 

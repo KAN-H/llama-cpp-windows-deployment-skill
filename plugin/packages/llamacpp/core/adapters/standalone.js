@@ -12,7 +12,8 @@
  */
 import http from 'node:http';
 
-import { handleRequest } from '../routes/dispatch.js';
+import { handleRequest, sendJson } from '../routes/dispatch.js';
+import { pickMethodSpec, resolveRouteGroup } from '../routes/match.js';
 import { ROUTE_SPECS } from '../routes/registry.js';
 import { isStaticPath, readStatic } from './static.js';
 
@@ -26,8 +27,6 @@ export function createRequestListener(core, options = {}) {
   if (typeof token !== 'string' || !token.trim()) {
     throw new Error('standalone token is required');
   }
-  const byPath = new Map(ROUTE_SPECS.map((spec) => [spec.path, spec]));
-
   return async function listener(req, res) {
     let pathname;
     try {
@@ -49,13 +48,11 @@ export function createRequestListener(core, options = {}) {
       return;
     }
 
-    const spec = byPath.get(pathname);
-    if (!spec) {
-      res.writeHead(404, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(JSON.stringify({ ok: false, error: 'not found' }));
-      return;
-    }
-    return handleRequest(core, spec, req, res, { token });
+    const group = resolveRouteGroup(ROUTE_SPECS, pathname);
+    if (!group) return sendJson(res, 404, { ok: false, error: 'not found' });
+    const spec = pickMethodSpec(group.candidates, req.method);
+    if (!spec) return sendJson(res, 405, { ok: false, error: `${group.candidates[0].method} only` });
+    return handleRequest(core, spec, req, res, { token, params: group.params });
   };
 }
 
