@@ -10,7 +10,7 @@
 
 | File | Description |
 |------|-------------|
-| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.17.4, llama.cpp b10056 – b13265) |
+| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.17.4, llama.cpp b10056 – b13267) |
 | [`plugin/`](./plugin/README.md) | **DSH plugin suite & standalone Web UI** — panel, first-run wizard (download/build llama.cpp, payload, models, Router, smoke), jobs, metrics, bilingual UI; see [English](./plugin/README.md) / [中文](./plugin/README.zh.md) |
 | **[`references/INDEX.md`](./references/INDEX.md)** | **Quick index** — session logs / guides / assets, plus the **authoritative code-path table** |
 | [`references/assets/gemma4-menu-scripts.bat`](./references/assets/gemma4-menu-scripts.bat) | Full 10-option Gemma 4 launch menu (Q5/Q8, QAT, MTP, 26B-A4B) |
@@ -80,7 +80,7 @@ The first-run wizard covers environment detection, downloading the latest Window
 ## 🧰 Prerequisites
 
 - **Windows 10/11** (64-bit) with or without WSL2
-- **llama.cpp** precompiled package (`b10056 – b13265+`)
+- **llama.cpp** precompiled package (`b10056 – b13267+`)
 - **NVIDIA GPU** with driver ≥ 610.47 (for GPU offloading)
 - **GGUF models** — standard, QAT-UD, or MTP variants
 - **PowerShell + CMD** environment

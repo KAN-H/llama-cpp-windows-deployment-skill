@@ -7,7 +7,7 @@ user-invocable: true
 
 # llama.cpp Windows 多模型部署与优化集成技能
 
-> **版本**: v3.17.4 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b13265（实测 v1.1.1-dev / build 13220–13265） | **更新**: 2026-12-14 DSH 插件套件 + 独立 Web UI 文档落地（`plugin/`：向导从零安装/源码构建、载荷部署、参数速调、作业、指标与对比、中英双语、内置技能注册；版本区间更新；SOP 增加插件载荷同步与发布校验）。前序：冷启动可用性 + 参数写入并发安全（双哈希 `--param-restore`）；engram "删 shard2" 会打断共用同一主模型的 Auto 档；fit `abort` ≠ 不加载
+> **版本**: v3.17.4 | **基准硬件**: RTX 5060 Ti 16GB + Intel U7 270K / CPU-only (48GB DDR5) | **平台**: Windows 10/11 + WSL2 | **llama.cpp 版本**: b10056 – b13267（实测 v1.1.1-dev / build 13220–13267） | **更新**: 2026-12-14 DSH 插件套件 + 独立 Web UI 文档落地（`plugin/`：向导从零安装/源码构建、载荷部署、参数速调、作业、指标与对比、中英双语、内置技能注册；版本区间更新；SOP 增加插件载荷同步与发布校验）。前序：冷启动可用性 + 参数写入并发安全（双哈希 `--param-restore`）；engram "删 shard2" 会打断共用同一主模型的 Auto 档；fit `abort` ≠ 不加载
 >
 > 📚 **references 导航**：先看 [`./references/INDEX.md`](./references/INDEX.md) —— 目录结构、每份文档的用途，以及**权威代码路径表**（历史文档中的旧路径一律以该表为准）。
 

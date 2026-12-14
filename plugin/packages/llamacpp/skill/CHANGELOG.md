@@ -14,7 +14,7 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
 - **独立技能 / DSH 插件 / 独立 Web UI 三条使用路径**写入 README 与 SKILL 维护 SOP。
 
 ### Changed
-- **SKILL.md llama.cpp 版本区间**：`b10056 – b12977` → `b10056 – b13265`（实测 v1.1.1-dev / build 13220–13265）。
+- **SKILL.md llama.cpp 版本区间**：`b10056 – b12977` → `b10056 – b13267`（实测 v1.1.1-dev / build 13220–13267）。
 - **SKILL.md §10 维护 SOP**：新增插件随包载荷同步（`plugin/packages/llamacpp/skill/` + `check-workspace`）、
   测试/打包验证与双语文档更新步骤。
 
