@@ -16,17 +16,17 @@
 | T06 | 进行中 | 两种入口共享面板源码；新增「向导」视图（setup/state 驱动、作业轮询、载荷预检/强制、模型预检、Router 启动、推理测试、profile 追加）；真实浏览器连续视频验收待 VM |
 | T07 | 未开始 | 面板文案仍是中文硬编码，词典化待做 |
 | T08–T10 | 未开始 | 指标采集/存储/对比（规格 §5.4） |
-| T11 | 本地通过（待 VM 真下载） | `lib/setup/detect.js`(9)+`release.js`(12)+`install-llamacpp.js`(14) 与 job 接线：NVIDIA/vcRuntime/磁盘/端口检测，GitHub Releases 选最新含 Windows 资产构建、CUDA 13 架构判定、size/sha256 校验、`--version`/`--help` 指纹、错误码 `runtime_missing`/`network_error`/`disk_full`/`asset_not_found`/`checksum_mismatch` 等均带提示；**尚未在干净 VM 里真实联网下载** |
-| T12 | 本地 + cleanroom 通过 | `payload.js`(11)+`router-knobs` 契约映射：幂等安装、冲突拒绝并给 `force`、备份、`.payload.json`、`--help` 契约探测；cleanroom 实测 dry-run→conflict→force（备份）→`setup/state` 报 compatible；旧载荷 `--router-params` 报 `launcher_contract_old` |
-| T13 | 本地通过（未在真实 DSH 验证） | `yaml-lite.js`(7)+`profile.js`(13)+`/setup/profile-append`：解析失败/同名 id 或同名包冲突即中止、dry-run diff、`expectedSha`、备份、原子写、回读校验与回滚均有单测；**尚未用真实 DSH profile 验证加载** |
-| T14 | 部分完成 | `toolchain.js`(8)+`build.js`(10)：vswhere/VS/cmake/ninja/nvcc/git 检测与安装指引、单行 vcvars64 构建命令、进程树取消、构建作业/日志、`importFrom` 导入；**未在本机做真实 CUDA 源码构建** |
-| T15 | 本地 + cleanroom 通过（待 VM 真实推理） | `models.js`(10)+`router.js`(9)+`state.js`(8)+client「向导」视图：缺分片/空文件/非 ASCII 路径提示、模型预检/导入、Router 启动与复用、一次真实推理 smoke；`models-config.ini` 缺失 → `nextStep=apply-update`；cleanroom 验证 setup/state 五步与 jobs 路由；**空机一次真实回答待 VM 验收** |
+| T11 | VM 实测通过（无 GPU / CPU 构建） | `detect/release/install-llamacpp` 与 job 接线；2026-12-14 干净 Win11 25H2 VM：环境检测推荐 cpu，UI 点「下载并安装最新版」经 `LLAMACPP_GH_MIRROR=https://gh-proxy.com` 下载 `llama-b13265-bin-win-cpu-x64.zip`(27,233,898 B) → 解压 52 文件 → 校验 `1.1.1-dev (build 13265)`，作业 65 s；断网/盘满/资产缺失/校验失败由单测覆盖；GPU/CUDA 分支未在真机跑 |
+| T12 | VM + cleanroom 通过 | `payload.js` 幂等安装/冲突拒绝+force/备份/`.payload.json`/`--help` 契约探测；VM：预检 7 create → 安装 39 ms → `skill v3.17.3 · 载荷 7a0620… · 契约兼容`；cleanroom：dry-run→conflict→force（备份）→compatible；旧载荷 `--router-params` 报 `launcher_contract_old` |
+| T13 | VM 追加通过（DSH 加载未验） | `yaml-lite`+`profile`+`/setup/profile-append`：VM 里对 `cordis.patch.yml` 预览→确认追加，原块逐字保留、追加两行、`.backups/cordis.patch.yml.bak-*` 备份；冲突中止/解析失败/回滚有单测；**真实 DSH 加载未验证** |
+| T14 | 部分完成 | `toolchain`+`build`：vswhere/VS/cmake/ninja/nvcc/git 检测与安装指引、vcvars64 构建命令、进程树取消、构建作业/日志、`importFrom` 导入；**未做真实 CUDA 源码构建** |
+| T15 | VM 实测通过（空机 UI 5/5） | 干净 VM 仅用向导视图完成：环境检测 → 安装 llama.cpp → 载荷预检/安装 → 模型预检/导入 → `apply-update`（先 `--extract` 引导注册表再 `--accept-new`）生成 `models-config.ini` → 启动 Router(8082, /health ok) → 真实推理 `OK` 1.93 s / 73.56 tok/s → `nextStep=ready`；连续录屏 6:54 + 25 张截图 |
 | T16 | 本地通过 | 68 个公开跟踪文件逐字节校验；缺失、漂移、多余文件、源路径 junction 和脚本路径扫描有负向测试；cleanroom 冒烟复核包内载荷与打包白名单；CI 已接线但尚未远程运行 |
 | T17 | 进行中 | 三包打包清单、suite 版本展开与 `npm pack` 实际产物通过 cleanroom 冒烟；真实 DSH 安装与技能注册未完成 |
-| T19 | 部分完成 | 2026-12-14 在 Hyper-V 干净 Windows 11 家庭版 25H2 VM（无 GPU）走通手工从零部署：下载 b13263 CPU 包与 Qwen2.5-0.5B Q4_K_M → 发现并安装缺失的 VC++ 运行库 → 技能生成器（`--extract` → `--accept-new --yes`）→ standalone 面板 8 视图、参数预检+写入重建、环境诊断 → llama-server 单实例与 Router 模式（`--models-preset` 生成的 ini）真实推理 → 58.3s 连续录屏 + 各视图截图 + 文本证据；VM/VHDX/ISO 挂载/HTTP 服务/防火墙规则已删除并核验。仍缺 T11–T15 安装向导、DSH 实际安装、GPU 冒烟与清理脚本化 |
+| T19 | 部分完成（第二轮：T11–T15 向导） | 第一轮（2026-12-14 上午）：手工从零部署 + 面板 8 视图 + 参数写入 + Router 推理，58.3 s 录屏。第二轮（2026-12-14 晚，另一台全新 VM）：只用向导 UI 完成 环境检测→下载安装 b13265→载荷→模型→生成 ini→Router→推理 `OK` 1.93 s→profile 追加；连续录屏 6:54 + 25 张截图 + JSON 证据；VM/VHDX/ISO/VMConnect/临时目录全部删除，D: 回收 25.29 GiB。仍缺 DSH 实际安装、GPU 冒烟与清理脚本化 |
 | T20 | 未开始 | — |
 
-最近的完整离线回归（T11–T15 后）：主包 **250/250**、shim **6/6**、suite **1/1** 通过。
+最近的完整离线回归（T11–T15 + VM 补丁后）：主包 **254/254**、shim **6/6**、suite **1/1** 通过。
 清洁室冒烟（`pnpm smoke`，从 `npm pack` 产物起）：**36/36**，覆盖冷启动、`--extract`
 引导、ini 生成、独立服务鉴权与参数写入重建、`setup/state`、payload 预检/冲突/强制安装与契约探测、
 `apply-update` 作业与作业日志；结束时删除临时树并断言不存在。
@@ -38,9 +38,12 @@
 回落到既有启动器而非 `KeyError`。
 T11–T15 收尾（已提交）：向导视图在全新部署（无 `llama-server.exe` 或无载荷）首次打开时自动切入；
 独立模式 `--data-dir` 与 `<launcherRoot>/.llamacpp-panel/panel.log`（消除日志页 ENOENT）；
-`models-config.ini` 缺失时 `nextStep=apply-update`，向导第三步提供 `--accept-new` 生成按钮。
-**当前阻塞（仅 T19/T20 真机验收）**：T11–T15 的真实联网安装与真实推理仍需在干净 VM 中跑一遍
-（需要 Hyper-V 管理员会话），宿主机私人部署保持未改动。
+`models-config.ini` 缺失时 `nextStep=apply-update`，向导第三步提供 `--accept-new` 生成按钮；
+`apply-update` 作业先 `--extract --chat <chatDir>` 引导注册表再更新；`LLAMACPP_GH_MIRROR` 可选镜像。
+第二轮 VM 实测（`files/t11t15/vm-acceptance-t11-t15-20261214.md`）：全新 Win11 25H2 VM 只用向导 UI
+从空目录到真实回答 `OK`（1.93 s / 73.56 tok/s），连续录屏 6:54、25 张截图；VM 与产物全部删除并核验。
+**仍未完成**：T07 i18n、T08–T10 指标、T14 真机 CUDA 构建、T17 真实 DSH 安装、T20 宿主 GPU 冒烟；
+宿主机私人部署保持未改动。
 
 ## 依赖图
 
