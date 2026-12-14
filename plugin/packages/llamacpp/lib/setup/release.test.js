@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildNumberOf, fetchReleases, parseReleaseAssets, pickLatestBuildRelease, selectReleaseAssets,
+  buildNumberOf, fetchReleases, mirrorUrl, parseReleaseAssets, pickLatestBuildRelease, selectReleaseAssets,
 } from './release.js';
 
 const asset = (name, size = 1000) => ({
@@ -24,6 +24,27 @@ const CUDA_ASSETS = [
   'llama-b13263-bin-win-cuda-13.5-arm64.zip',
   'llama-b13263-bin-win-cuda-13.5-x64.zip',
 ];
+
+test('mirrorUrl prefixes GitHub URLs only when a mirror is configured', () => {
+  const url = 'https://api.github.com/x';
+  assert.equal(mirrorUrl(url, ''), url);
+  assert.equal(mirrorUrl(url, '  '), url);
+  assert.equal(mirrorUrl(url, 'https://gh-proxy.com/'), 'https://gh-proxy.com/https://api.github.com/x');
+  assert.equal(mirrorUrl(url, 'https://gh-proxy.com'), 'https://gh-proxy.com/https://api.github.com/x');
+});
+
+test('fetchReleases requests the mirrored API URL when mirror is set', async () => {
+  const seen = [];
+  const result = await fetchReleases({
+    mirror: 'https://mirror.example/',
+    fetchImpl: async (url) => {
+      seen.push(url);
+      return { ok: true, json: async () => [{ tag_name: 'b1', assets: [] }] };
+    },
+  });
+  assert.equal(result.length, 1);
+  assert.equal(seen[0], 'https://mirror.example/https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=50');
+});
 
 test('build numbers parse only from b-prefixed tags', () => {
   assert.equal(buildNumberOf('b13263'), 13263);

@@ -28,16 +28,29 @@ export function buildNumberOf(tag) {
 }
 
 /**
- * @param {{ fetchImpl?: Function, timeoutMs?: number, url?: string }} [options]
+ * Prefix a GitHub URL with a mirror (e.g. `https://gh-proxy.com`), used when
+ * releases/downloads are blocked on the user's network (`LLAMACPP_GH_MIRROR`).
+ * @param {string} url
+ * @param {string} [mirror]
+ */
+export function mirrorUrl(url, mirror) {
+  const base = String(mirror || '').trim().replace(/\/+$/, '');
+  if (!base) return url;
+  return `${base}/${url}`;
+}
+
+/**
+ * @param {{ fetchImpl?: Function, timeoutMs?: number, url?: string, mirror?: string }} [options]
  * @returns {Promise<object[]>} GitHub releases array
  */
-export async function fetchReleases({ fetchImpl = fetch, timeoutMs = 20000, url = RELEASES_API } = {}) {
+export async function fetchReleases({ fetchImpl = fetch, timeoutMs = 20000, url = RELEASES_API, mirror = process.env.LLAMACPP_GH_MIRROR } = {}) {
   if (typeof fetchImpl !== 'function') throw new Error('fetch is unavailable');
+  const target = mirrorUrl(url, mirror);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1000, timeoutMs));
   let response;
   try {
-    response = await fetchImpl(url, {
+    response = await fetchImpl(target, {
       headers: {
         accept: 'application/vnd.github+json',
         'user-agent': 'kan-h-dsh-llamacpp-setup',

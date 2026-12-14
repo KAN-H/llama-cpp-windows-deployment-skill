@@ -21,7 +21,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { spawnCapture } from '../procs.js';
 import { detectEnvironment } from './detect.js';
-import { fetchReleases, pickLatestBuildRelease, selectReleaseAssets, buildNumberOf } from './release.js';
+import { fetchReleases, mirrorUrl, pickLatestBuildRelease, selectReleaseAssets, buildNumberOf } from './release.js';
 
 const GiB = 1024 ** 3;
 /** Free space we insist on before downloading: zips + extracted tree + headroom. */
@@ -218,6 +218,7 @@ export async function installLlamaCpp(job, deps = {}) {
   if (signal?.aborted) throw setupError('cancelled', '安装已取消');
   const run = deps.run || spawnCapture;
   const fetchImpl = deps.fetchImpl || fetch;
+  const mirror = deps.mirror ?? input.githubMirror ?? process.env.LLAMACPP_GH_MIRROR ?? '';
 
   progress({ phase: 'detect', pct: 4 });
   const env = deps.env || await (deps.detect || (() => detectEnvironment({ launcherRoot, ports, run, probePort: deps.probePort, statfs: deps.statfs })))();
@@ -233,7 +234,7 @@ export async function installLlamaCpp(job, deps = {}) {
   progress({ phase: 'release', pct: 8 });
   let selection;
   try {
-    const releases = deps.releases || await (deps.fetchReleases || fetchReleases)({ fetchImpl });
+    const releases = deps.releases || await (deps.fetchReleases || fetchReleases)({ fetchImpl, mirror });
     const wanted = input.build ? String(input.build) : '';
     const release = wanted
       ? (releases.find((item) => buildNumberOf(item.tag_name) === buildNumberOf(wanted)) || null)
@@ -252,7 +253,7 @@ export async function installLlamaCpp(job, deps = {}) {
   } catch (error) {
     if (error?.code) throw error;
     throw setupError('network_error', `查询 llama.cpp 最新版本失败：${String(error?.message ?? error)}`, {
-      hint: '检查网络/代理（api.github.com）；稍后重试。',
+      hint: '检查网络/代理（api.github.com）；在 GitHub 被阻断的网络里可设置环境变量 LLAMACPP_GH_MIRROR=https://gh-proxy.com 走镜像；稍后重试。',
     });
   }
   if (!selection.ok) {
@@ -286,7 +287,7 @@ export async function installLlamaCpp(job, deps = {}) {
       checkpoint({ phase: 'download', pct: 12 + Math.round((i / selection.assets.length) * 55), detail: asset.name });
       log(`downloading ${asset.name} (${asset.size ?? '?'} bytes)`);
       const download = deps.download || downloadToFile;
-      const received = await download(asset.url, dest, {
+      const received = await download(mirrorUrl(asset.url, mirror), dest, {
         fetchImpl,
         signal,
         onProgress: (got, total) => {

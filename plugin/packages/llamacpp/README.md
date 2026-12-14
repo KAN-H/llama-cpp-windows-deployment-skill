@@ -41,6 +41,11 @@ The panel has a "向导" (setup) view and the same flow is available over HTTP:
 (`install-llamacpp` → `install-payload` → `import-model` → `apply-update` →
 `start-router` → `run-inference` → `ready`) plus the switches.
 
+If GitHub is blocked on the user's network, set `LLAMACPP_GH_MIRROR` before
+starting the server (for example `LLAMACPP_GH_MIRROR=https://gh-proxy.com`):
+both the Releases API lookup and the asset downloads are then prefixed with
+that mirror.
+
 ## Jobs
 
 `GET /api/dsh-llamacpp/jobs`, `POST /api/dsh-llamacpp/jobs` (`kind` =

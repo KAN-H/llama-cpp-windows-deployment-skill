@@ -97,6 +97,34 @@ test('the happy path installs files, verifies the binary and cleans staging', as
   }
 });
 
+test('a configured mirror rewrites both the release lookup and the asset download', async () => {
+  const root = tempDir();
+  try {
+    const seenReleases = [];
+    const downloads = [];
+    const release = fakeRelease([assetOf(CPU_ASSET, 11)]);
+    const { deps } = fakeDeps({
+      fetchReleases: async (options) => {
+        seenReleases.push(options.mirror);
+        return [release];
+      },
+      download: async (url, dest) => {
+        downloads.push(url);
+        fs.writeFileSync(dest, 'x'.repeat(11));
+        return 11;
+      },
+    });
+    deps.mirror = 'https://gh-proxy.com/';
+    const { job } = collectJob(root);
+    const result = await installLlamaCpp(job, deps);
+    assert.equal(result.ok, true);
+    assert.deepEqual(seenReleases, ['https://gh-proxy.com/']);
+    assert.deepEqual(downloads, [`https://gh-proxy.com/https://example.test/${CPU_ASSET}`]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('an offline release lookup surfaces as network_error with a hint', async () => {
   const root = tempDir();
   try {
