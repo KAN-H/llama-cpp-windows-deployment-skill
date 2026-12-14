@@ -49,6 +49,9 @@ export const ROUTE_SPECS = [
   { id: 'setup-import-model', method: 'POST', path: '/api/dsh-llamacpp/setup/import-model', guard: 'action', handler: 'importModelAction' },
   { id: 'setup-start-router', method: 'POST', path: '/api/dsh-llamacpp/setup/start-router', guard: 'action', handler: 'startRouter' },
   { id: 'setup-smoke', method: 'POST', path: '/api/dsh-llamacpp/setup/smoke', guard: 'action', handler: 'runSmokeTest' },
+
+  // ---- i18n (T07): dictionary lookup for the panel; language follows the system ----
+  { id: 'i18n', method: 'GET', path: '/api/dsh-llamacpp/setup/i18n/:lang', guard: 'read', handler: 'getI18n' },
 ];
 
 /** Failure code -> HTTP status for `action` guards. */

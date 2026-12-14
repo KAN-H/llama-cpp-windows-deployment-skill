@@ -13,9 +13,13 @@ wizard (T11–T15) is implemented: environment detection, prebuilt llama.cpp
 download as a persisted job, launcher payload install with a contract probe,
 GGUF model import, `apply-update` config generation, managed Router start and
 a real inference smoke test. Profile append (`cordis.patch.yml`) is available
-as an append-only dry-run/apply step. Bilingual UI (T07), metrics (T08–T10),
-a validated CUDA source build on a real machine (T14) and clean-machine
-acceptance (T19/T20) remain unfinished. See
+as an append-only dry-run/apply step. The panel UI is bilingual (T07):
+`clients/panel/locales/{zh,en}.json` hold the 677 stable keys, the client
+follows the system language (Chinese fallback) and `GET
+/api/dsh-llamacpp/setup/i18n/:lang` serves the dictionaries; a scanner test
+fails the build when a bare CJK literal is added to `client.js`. Metrics
+(T08–T10), a validated CUDA source build on a real machine (T14) and
+clean-machine acceptance (T19/T20) remain unfinished. See
 `../../.dev-notes/2026-12-12-dsh-llamacpp-suite/` for the specification and
 ticket list. When the launcher explicitly rejects a required structured
 parameter option, the panel reports an incompatible launcher rather than a

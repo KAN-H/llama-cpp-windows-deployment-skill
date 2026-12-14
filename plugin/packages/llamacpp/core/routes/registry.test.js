@@ -53,8 +53,9 @@ test('the registry appends the jobs and setup routes without touching the legacy
     ['setup-import-model', 'POST', '/api/dsh-llamacpp/setup/import-model'],
     ['setup-start-router', 'POST', '/api/dsh-llamacpp/setup/start-router'],
     ['setup-smoke', 'POST', '/api/dsh-llamacpp/setup/smoke'],
+    ['i18n', 'GET', '/api/dsh-llamacpp/setup/i18n/:lang'],
   ]);
-  assert.equal(ROUTE_SPECS.length, 33);
+  assert.equal(ROUTE_SPECS.length, 34);
 });
 
 test('route ids and method+path pairs are unique', () => {

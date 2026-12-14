@@ -69,6 +69,7 @@ export function statusFor(spec, result) {
     // noisy in the browser console.
     if (spec.id === 'inventory') return 503;
     if (spec.id === 'ini' || spec.id === 'docs') return 404;
+    if (spec.id === 'i18n') return result.code === 'not_found' ? 404 : 400;
     if (spec.id === 'job-get' || spec.id === 'job-log') return result.code === 'not_found' ? 404 : 400;
     return 200;
   }

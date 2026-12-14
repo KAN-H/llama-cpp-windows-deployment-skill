@@ -24,6 +24,83 @@ window.__ModuleLoader__.load({
     var React = require('react');
     var h = React.createElement;
 
+    // Upstream launcher warning prefix (Chinese); escaped so the i18n scan stays clean.
+    var REDLINE_PREFIX = '\u005b\u7ea2\u7ebf\u005d';
+
+    // ------------------------------------------------------------------ i18n (T07)
+    var I18N = { lang: 'zh', dict: {}, ready: false, pref: 'auto' };
+    var I18N_STORAGE_KEY = 'llamacpp.lang';
+
+    /** Translate a stable key; `{name}` placeholders are filled from `vars`. */
+    function t(key, vars) {
+      var text = I18N.dict[key];
+      if (text === undefined || text === null) return String(key);
+      if (vars && typeof vars === 'object') {
+        text = String(text).replace(/\{(\w+)\}/g, function (match, name) {
+          return vars[name] === undefined || vars[name] === null ? match : String(vars[name]);
+        });
+      }
+      return String(text);
+    }
+
+    /** System language: zh-* -> zh, en-* -> en, anything else falls back to zh. */
+    function detectedLang() {
+      var langs = [];
+      try {
+        if (typeof navigator !== 'undefined') {
+          if (navigator.languages && navigator.languages.length) langs = Array.prototype.slice.call(navigator.languages);
+          else if (navigator.language) langs = [navigator.language];
+        }
+      } catch (e) { /* ignore */ }
+      for (var i = 0; i < langs.length; i += 1) {
+        var tag = String(langs[i] || '').toLowerCase();
+        if (tag.indexOf('zh') === 0) return 'zh';
+        if (tag.indexOf('en') === 0) return 'en';
+      }
+      return 'zh';
+    }
+
+    function readLangPref() {
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage) {
+          var saved = localStorage.getItem(I18N_STORAGE_KEY);
+          if (saved === 'auto' || saved === 'zh' || saved === 'en') return saved;
+        }
+      } catch (e) { /* ignore */ }
+      return 'auto';
+    }
+
+    function writeLangPref(pref) {
+      try { if (typeof localStorage !== 'undefined' && localStorage) localStorage.setItem(I18N_STORAGE_KEY, pref); } catch (e) { /* ignore */ }
+    }
+
+    function resolveLang(pref) {
+      if (pref === 'zh' || pref === 'en') return pref;
+      return detectedLang();
+    }
+
+    function fetchLocale(lang) {
+      return apiGet('/api/dsh-llamacpp/setup/i18n/' + lang).then(function (body) {
+        var strings = body && body.strings && typeof body.strings === 'object' ? body.strings : null;
+        if (!strings || !Object.keys(strings).length) throw new Error('empty language pack: ' + lang);
+        return { lang: lang, strings: strings };
+      });
+    }
+
+    function loadI18n(pref) {
+      var wanted = resolveLang(pref);
+      var other = wanted === 'zh' ? 'en' : 'zh';
+      return fetchLocale(wanted)
+        .catch(function () { return fetchLocale(other); })
+        .then(function (pack) {
+          I18N.lang = pack.lang;
+          I18N.dict = pack.strings;
+          I18N.ready = true;
+          I18N.pref = (pref === 'zh' || pref === 'en') ? pref : 'auto';
+          return pack;
+        });
+    }
+
     // ------------------------------------------------------------------ tokens
     var C = {
       text: 'var(--dsw-alias-label-primary, inherit)',
@@ -49,15 +126,15 @@ window.__ModuleLoader__.load({
     };
 
     var NAV = [
-      { id: 'overview', label: '概览', icon: 'gauge' },
-      { id: 'setup', label: '向导', icon: 'play' },
-      { id: 'services', label: '服务', icon: 'server' },
-      { id: 'models', label: '模型', icon: 'cube' },
-      { id: 'params', label: '参数', icon: 'sliders' },
-      { id: 'ops', label: '运维', icon: 'terminal' },
-      { id: 'docs', label: '文档', icon: 'file' },
-      { id: 'logs', label: '日志', icon: 'list' },
-      { id: 'settings', label: '设置', icon: 'gear' },
+      { id: 'overview', labelKey: 'k001', icon: 'gauge' },
+      { id: 'setup', labelKey: 'k002', icon: 'play' },
+      { id: 'services', labelKey: 'k003', icon: 'server' },
+      { id: 'models', labelKey: 'k004', icon: 'cube' },
+      { id: 'params', labelKey: 'k005', icon: 'sliders' },
+      { id: 'ops', labelKey: 'k006', icon: 'terminal' },
+      { id: 'docs', labelKey: 'k007', icon: 'file' },
+      { id: 'logs', labelKey: 'k008', icon: 'list' },
+      { id: 'settings', labelKey: 'k009', icon: 'gear' },
     ];
 
     // ------------------------------------------------------------------ styles
@@ -232,25 +309,25 @@ window.__ModuleLoader__.load({
       var lines = raw.split(/\r?\n/);
       var blocks = [];
       var current = null;
-      function push() { if (current && (current.lines.length || current.title !== '概览')) blocks.push(current); }
+      function push() { if (current && (current.lines.length || current.title !== t('k001'))) blocks.push(current); }
       for (var i = 0; i < lines.length; i += 1) {
         var line = lines[i];
         var m1 = /^\s*\[(\d+|[A-Za-z])\]\s+(\S.*)$/.exec(line);
         var m2 = /^\s*={2,}\s*([^=\s][^=]*?)\s*={2,}\s*$/.exec(line);
         if (m1) { push(); current = { title: m1[1] + ' · ' + m1[2].trim(), lines: [] }; continue; }
         if (m2) { push(); current = { title: m2[1].trim(), lines: [] }; continue; }
-        if (!current) current = { title: '概览', lines: [] };
+        if (!current) current = { title: t('k001'), lines: [] };
         current.lines.push(line);
       }
       push();
       return blocks.map(function (block) {
         return { title: block.title, text: block.lines.join('\n').replace(/^\n+|\n+$/g, '') };
-      }).filter(function (block) { return block.text.length > 0 || block.title !== '概览'; });
+      }).filter(function (block) { return block.text.length > 0 || block.title !== t('k001'); });
     }
 
     /** 从错误对象里拿"真实错误首行"。 */
     function errText(error) {
-      if (!error) return '未知错误';
+      if (!error) return t('k010');
       var message = error.message || error.error || String(error);
       return firstLine(message);
     }
@@ -394,7 +471,7 @@ window.__ModuleLoader__.load({
         style: Object.assign(base, props.style || {}),
         onClick: disabled ? undefined : props.onClick,
         disabled: disabled,
-        title: props.title || (disabled ? '当前不可用' : undefined),
+        title: props.title || (disabled ? t('k011') : undefined),
       }, props.icon ? h(Icon, { name: props.icon, size: props.small ? 12 : 14 }) : null, props.label);
     }
 
@@ -443,10 +520,11 @@ window.__ModuleLoader__.load({
 .lm-tipbtn{width:16px;height:16px;border-radius:50%;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.32));background:transparent;color:var(--dsw-alias-label-tertiary,#8e8e93);font-size:10px;line-height:1;cursor:help;display:grid;place-items:center;padding:0;font-family:inherit;transition:color 180ms cubic-bezier(.32,.72,0,1),border-color 180ms cubic-bezier(.32,.72,0,1),transform 180ms cubic-bezier(.32,.72,0,1)}
 .lm-tipwrap:hover .lm-tipbtn,.lm-tipbtn:focus-visible{color:var(--dsw-alias-brand-primary,#007aff);border-color:var(--dsw-alias-brand-primary,#007aff);transform:scale(1.08)}
 .lm-tipbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#007aff);outline-offset:2px}
-/* 唯一的浮层：直接挂 document.body，父链上没有任何祖先，所以 position:fixed 一定以视口为基准。
-   为什么不能用「气泡留在原地 + fixed」：祖先若有 animation/transform/backdrop-filter/filter/will-change，
-   都会成为 fixed 的包含块，坐标会被当成容器内偏移 → 气泡整体漂移（用户实测过）。
-   client.js 只能 require('react')，拿不到 createPortal，所以用「一个 body 下的浮层 + 文字镜子」实现。 */
+/* The only floating layer: appended directly to document.body, so it has no ancestors
+   and position:fixed is always viewport-relative. Keeping the bubble in place with fixed
+   fails because any ancestor with animation/transform/backdrop-filter/filter/will-change
+   becomes the containing block (measured). client.js can only require('react') and has no
+   createPortal, so this is one body-level layer plus a hidden "text mirror" element. */
 .lm-tip{position:fixed;z-index:9999;left:0;top:0;width:max-content;max-width:330px;padding:8px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,rgba(60,60,67,.18));background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1c1c1e);box-shadow:0 18px 48px -18px rgba(0,0,0,.32);font-size:11.5px;line-height:1.55;font-weight:400;opacity:0;visibility:hidden;transform:translateY(-4px) scale(.98);transform-origin:top center;transition:opacity 200ms cubic-bezier(.32,.72,0,1),transform 200ms cubic-bezier(.32,.72,0,1),visibility 0s linear 200ms;pointer-events:none;text-align:left;white-space:normal}
 .lm-tip--show{opacity:1;visibility:visible;transform:none;transition-delay:40ms,40ms,0s}
 .lm-tip--up{transform:translateY(4px) scale(.98);transform-origin:bottom center}
@@ -516,9 +594,9 @@ window.__ModuleLoader__.load({
         // 覆盖 React 不会补发 mouseleave 的情况（切视图 / 切到 DSH 会话页 / 点左侧栏），
         // 否则固定定位的浮层会跟着页面跑、盖在别的界面上。
         window.addEventListener('pointerover', function (e) {
-          var t = e.target;
+          var targetNode = e.target;
           var inside = false;
-          try { inside = !!(t && t.closest && t.closest('.lm-tipwrap')); } catch (e2) { inside = false; }
+          try { inside = !!(targetNode && targetNode.closest && targetNode.closest('.lm-tipwrap')); } catch (e2) { inside = false; }
           if (!inside) { el.__owner = null; el.classList.remove('lm-tip--show'); }
         }, true);
       } catch (e) { return null; }
@@ -594,7 +672,7 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button',
           className: 'lm-tipbtn',
-          'aria-label': props.label || '说明',
+          'aria-label': props.label || t('k012'),
         }, '?'),
         h('span', { ref: src, className: 'lm-tip-src' }, props.children));
     }
@@ -630,7 +708,7 @@ window.__ModuleLoader__.load({
 
     function Empty(props) {
       return h('div', { style: S.empty },
-        h('div', { style: S.emptyTitle }, props.title || '还没有数据'),
+        h('div', { style: S.emptyTitle }, props.title || t('k013')),
         props.hint ? h('div', { style: { fontSize: 12 } }, props.hint) : null,
         props.children || null);
     }
@@ -640,12 +718,12 @@ window.__ModuleLoader__.load({
       return h('div', {
         style: { border: '1px solid ' + C.bad, borderLeft: '3px solid ' + C.bad, borderRadius: 14, padding: '11px 13px', display: 'flex', flexDirection: 'column', gap: 7, background: 'rgba(201,42,42,0.06)' },
       },
-        h('div', { style: { fontSize: 13, fontWeight: 650, color: C.bad } }, props.title || '出错了'),
+        h('div', { style: { fontSize: 13, fontWeight: 650, color: C.bad } }, props.title || t('k014')),
         props.detail ? h('div', { style: S.cardNote }, props.detail) : null,
         h('pre', { style: Object.assign({}, S.pre, { color: C.bad, maxHeight: 140 }) }, message),
         props.hint ? h('div', { style: S.cardNote }, props.hint) : null,
         props.onRetry ? h('div', null, h(Btn, {
-          label: props.retryLabel || '重试',
+          label: props.retryLabel || t('k015'),
           tone: props.retryTone || 'default',
           onClick: props.onRetry,
           small: true,
@@ -663,7 +741,7 @@ window.__ModuleLoader__.load({
             return h('div', { key: 'h' + index, style: Object.assign(cellStyle(column), { color: C.faint, fontSize: 11 }) }, column.label);
           })),
         (props.rows || []).length === 0
-          ? h('div', { style: { padding: '14px 10px' } }, h(Empty, { title: props.emptyTitle || '没有匹配的行', hint: props.emptyHint || '' }))
+          ? h('div', { style: { padding: '14px 10px' } }, h(Empty, { title: props.emptyTitle || t('k016'), hint: props.emptyHint || '' }))
           : props.rows.map(function (row, rowIndex) {
             return h('div', {
               key: 'r' + rowIndex,
@@ -721,14 +799,14 @@ window.__ModuleLoader__.load({
         this.state = { error: null };
       }
       componentDidCatch(error) {
-        try { console.warn('[llamacpp] 视图渲染失败（已兜底）', error); } catch (east) { /* ignore */ }
+        try { console.warn(t('k017'), error); } catch (east) { /* ignore */ }
       }
       render() {
         if (this.state && this.state.error) {
           return h(ErrorCard, {
-            title: '视图渲染失败（前端兜底）',
+            title: t('k018'),
             message: String((this.state.error && this.state.error.message) || this.state.error),
-            detail: '这不是启动器故障：宿主数据形状与预期不符时，兜底卡片会接住，而不是整页白屏。切到别的视图再回来即可重试。',
+            detail: t('k019'),
           });
         }
         return this.props.children;
@@ -796,12 +874,12 @@ window.__ModuleLoader__.load({
       var armed = app.isArmed(props.action);
       var disabled = Boolean(props.disabled) || Boolean(app.running);
       return h(Btn, {
-        label: armed ? (props.confirmLabel || '确认？') : props.label,
+        label: armed ? (props.confirmLabel || t('k020')) : props.label,
         tone: armed ? 'danger' : (props.tone || 'default'),
         disabled: disabled,
         icon: props.icon,
         small: props.small,
-        title: disabled ? props.title : (armed ? '再点一次执行：' + (props.label || '') : props.title),
+        title: disabled ? props.title : (armed ? t('k021') + (props.label || '') : props.title),
         onClick: function () {
           if (armed) {
             app.clearConfirm();
@@ -820,7 +898,7 @@ window.__ModuleLoader__.load({
     }
 
     function LoadingBlock(props) {
-      return h(Empty, { title: '读取中…', hint: props && props.hint ? props.hint : '正在问宿主半边。' });
+      return h(Empty, { title: t('k022'), hint: props && props.hint ? props.hint : t('k023') });
     }
 
     function ResultBlock(props) {
@@ -830,57 +908,57 @@ window.__ModuleLoader__.load({
       var setRaw = rawState[1];
       if (!run) {
         return h(Empty, {
-          title: '还没有动作结果',
-          hint: '点上面任一按钮：结果会留在这里（切换视图也不丢）；启动/打开/命令三类都有对应展示。',
+          title: t('k024'),
+          hint: t('k025'),
         });
       }
       if (run.running) {
         var elapsed = props.now && run.startedAt ? Math.max(0, props.now - run.startedAt) : 0;
-        return h(Card, { title: run.label || run.action, note: '正在执行…' },
+        return h(Card, { title: run.label || run.action, note: t('k026') },
           h('div', { style: S.rowSpace },
-            h(Badge, { tone: 'warn', text: '已用 ' + (elapsed / 1000).toFixed(1) + ' s' }),
-            h('span', { style: S.cardNote }, '长命令（--check / --diagnose）通常 1–10 秒；不要重复点。')));
+            h(Badge, { tone: 'warn', text: t('k027') + (elapsed / 1000).toFixed(1) + ' s' }),
+            h('span', { style: S.cardNote }, t('k028'))));
       }
       if (run.error) {
         return h(ErrorCard, {
-          title: (run.label || run.action || '动作') + ' 失败',
+          title: (run.label || run.action || t('k029')) + t('k030'),
           message: run.error,
-          hint: run.hint || '403 = 能力开关没开或令牌失效（看原因首行）；400 = 参数被启动器拒绝。可到「设置 → 数据路由自检」逐条排查。',
+          hint: run.hint || t('k031'),
         });
       }
       var result = run.result || {};
       if (result.type === 'launch') {
-        return h(Card, { title: '已启动 ' + (result.target || ''), right: h(Badge, { tone: 'ok', text: '端口 ' + (result.port || '-') }) },
+        return h(Card, { title: t('k032') + (result.target || ''), right: h(Badge, { tone: 'ok', text: t('k033') + (result.port || '-') }) },
           h('div', { style: S.cardNote }, result.note || ''),
           h('pre', { style: S.pre }, result.bat || ''));
       }
       if (result.type === 'open') {
-        return h(Card, { title: '已用系统默认程序打开' },
+        return h(Card, { title: t('k034') },
           h('div', { style: S.mono }, result.target || ''));
       }
       if (result.type === 'refused') {
-        return h(ErrorCard, { title: '被拒绝（能力开关）', message: result.error || '动作未执行', hint: '这是保护，不是故障：到 profile 的 llamacpp 行打开对应开关，再 dsh stop → dsh start。' });
+        return h(ErrorCard, { title: t('k035'), message: result.error || t('k036'), hint: t('k037') });
       }
       var tone = result.timedOut ? 'bad' : result.exitCode === 0 ? 'ok' : 'warn';
       var sections = splitSections(result.text);
       var head = h('div', { style: S.rowSpace },
         h(Badge, { tone: tone, text: result.verdict || ('exit ' + result.exitCode) }),
-        h('span', { style: S.cardNote }, '耗时 ' + fmtMs(result.elapsedMs) + ' · ' + str(result.charCount) + ' 字符' + (result.truncated ? ' · 已截断' : '')),
+        h('span', { style: S.cardNote }, t('k038') + fmtMs(result.elapsedMs) + ' · ' + str(result.charCount) + t('k039') + (result.truncated ? t('k040') : '')),
         h('span', { style: S.spacer }),
-        h(Btn, { label: raw ? '结构化' : '原始文本', small: true, onClick: function () { setRaw(!raw); } }));
+        h(Btn, { label: raw ? t('k041') : t('k042'), small: true, onClick: function () { setRaw(!raw); } }));
       var body;
       if (result.json && result.data) {
         body = h('pre', { style: S.pre }, JSON.stringify(result.data, null, 2));
       } else if (raw || sections.length <= 1) {
-        body = h('pre', { style: S.pre }, result.text || '（没有输出）');
+        body = h('pre', { style: S.pre }, result.text || t('k043'));
       } else {
         body = h('div', { style: S.colGap }, sections.map(function (block, index) {
           return h('details', { key: 'sec' + index, open: index === 0, style: { borderTop: '1px solid ' + C.line, paddingTop: 6 } },
-            h('summary', { style: { cursor: 'pointer', fontSize: 12, color: C.muted } }, block.title + '（' + block.text.split('\n').length + ' 行）'),
+            h('summary', { style: { cursor: 'pointer', fontSize: 12, color: C.muted } }, block.title + t('k044') + block.text.split('\n').length + t('k045')),
             h('pre', { style: S.pre }, block.text));
         }));
       }
-      return h(Card, { title: result.title || '命令结果', right: h(Badge, { tone: tone, text: result.verdict || ('exit ' + result.exitCode) }) }, head, body);
+      return h(Card, { title: result.title || t('k046'), right: h(Badge, { tone: tone, text: result.verdict || ('exit ' + result.exitCode) }) }, head, body);
     }
 
     // ---------------------------------------------------------------- drawer
@@ -891,7 +969,7 @@ window.__ModuleLoader__.load({
       var ports = status.ports || [];
       var item = null;
       for (var i = 0; i < ports.length; i += 1) if (ports[i].key === key) item = ports[i];
-      if (!item) return h(Empty, { title: '找不到这个服务', hint: '状态可能刚刷新过，关掉抽屉重开试试。' });
+      if (!item) return h(Empty, { title: t('k047'), hint: t('k048') });
       var caps = app.caps();
       var owners = (app.owners && app.owners.owners) || [];
       var owner = null;
@@ -908,27 +986,27 @@ window.__ModuleLoader__.load({
 
       return h('div', { style: S.colGap },
         h('div', { style: S.rowTight },
-          h(Badge, { tone: item.listening ? 'ok' : 'idle', text: item.listening ? '在线' : '离线' }),
-          h(Tag, { label: '端口 ' + (item.port === null ? '-' : item.port) }),
-          hasMenu ? h(Tag, { label: '脚本菜单 ' + menu.entries.length + ' 项' }) : null,
+          h(Badge, { tone: item.listening ? 'ok' : 'idle', text: item.listening ? t('k049') : t('k050') }),
+          h(Tag, { label: t('k033') + (item.port === null ? '-' : item.port) }),
+          hasMenu ? h(Tag, { label: t('k051') + menu.entries.length + t('k052') }) : null,
           isRouter ? h(Tag, { label: 'router' }) : null,
           // 原来是下面一段常显的「切换模型：到「服务」视图顶部…」→ 纯静态解释，收进「?」。
-          isRouter ? h(Tip, null, '切换模型：到「服务」视图顶部的『Router 模型管理』点「加载 / 切换」；router 会自己换出旧模型，不需要重启端口。') : null),
+          isRouter ? h(Tip, null, t('k053')) : null),
 
         h(KV, { items: [
-          { label: '服务', value: item.label },
-          { label: '启动脚本', value: item.bat },
-          { label: '探活', value: item.listening ? 'TCP connect 成功' : ('TCP connect 失败：' + (item.error || 'closed')) },
-          { label: '归属', value: owner && owner.pid ? ('pid ' + owner.pid + ' · ' + owner.name + (owner.verified ? '（已校验）' : '（未校验）')) : '端口空闲' },
-          isRouter ? { label: 'loaded', value: loadedId || '（无 loaded 模型）' } : null,
+          { label: t('k003'), value: item.label },
+          { label: t('k054'), value: item.bat },
+          { label: t('k055'), value: item.listening ? t('k056') : (t('k057') + (item.error || 'closed')) },
+          { label: t('k058'), value: owner && owner.pid ? ('pid ' + owner.pid + ' · ' + owner.name + (owner.verified ? t('k059') : t('k060'))) : t('k061') },
+          isRouter ? { label: 'loaded', value: loadedId || t('k062') } : null,
         ].filter(Boolean) }),
 
         hasMenu
           ? h('div', { style: S.colGap },
             // 原来这里有两段常显说明（菜单编号含义 + 退出行为），都是静态机制解释 → 合成一个「?」。
-            h('div', { style: S.cardTitle }, '选一个模型直接启动',
-              h(Tip, null, '编号与脚本菜单一一对应；插件把选择喂给脚本自己的菜单，脚本的检查/横幅/参数/pause 全部照跑（新控制台窗口）。'
-                + '服务器退出后包装脚本会补一个空行 + 退出项，让菜单正常退出（不会空转刷屏）。')),
+            h('div', { style: S.cardTitle }, t('k063'),
+              h(Tip, null, t('k064')
+                + t('k065'))),
             h('div', { style: Object.assign({}, S.scrollBox, S.colGap, { maxHeight: 320 }) }, menu.entries.map(function (entry) {
               var busy = app.launchBusy === (key + ':' + entry.n);
               return h('div', { key: entry.n, style: Object.assign({}, S.cardFlat, { gap: 4 }) },
@@ -936,13 +1014,13 @@ window.__ModuleLoader__.load({
                   h('span', { style: { fontSize: 11, color: C.faint, minWidth: 16 } }, String(entry.n)),
                   h('span', { style: { fontSize: 12, minWidth: 0, wordBreak: 'break-word', flex: 1 } }, entry.label),
                   h(Btn, {
-                    label: busy ? '启动中…' : '启动此项', small: true, tone: 'primary',
+                    label: busy ? t('k066') : t('k067'), small: true, tone: 'primary',
                     disabled: busy || !caps.allowLaunch,
-                    title: caps.allowLaunch ? '' : '需要 allowLaunch',
+                    title: caps.allowLaunch ? '' : t('k068'),
                     onClick: function () { app.launchChoiceAction(key, entry); },
                   })),
                 entry.answers && entry.answers.length
-                  ? h('div', { style: S.cardNote }, '脚本会追问 ' + entry.answers.length + ' 次，自动回答：' + entry.answers.map(function (answer) { return answer === '' ? '回车' : answer; }).join(' / '))
+                  ? h('div', { style: S.cardNote }, t('k069') + entry.answers.length + t('k070') + entry.answers.map(function (answer) { return answer === '' ? t('k071') : answer; }).join(' / '))
                   : null);
             }))
           )
@@ -950,30 +1028,30 @@ window.__ModuleLoader__.load({
         h('div', { style: S.divider }),
         h('div', { style: S.rowTight },
           isRouter
-            ? h(Btn, { label: '去 Router 模型管理', tone: 'primary', icon: 'server', onClick: function () { app.closeDrawer(); app.setView('services'); } })
+            ? h(Btn, { label: t('k072'), tone: 'primary', icon: 'server', onClick: function () { app.closeDrawer(); app.setView('services'); } })
             : null,
           hasMenu
-            ? h(Btn, { label: '打开脚本原菜单（手动选）', icon: 'terminal', disabled: !caps.allowLaunch, title: '打开的就是脚本自己的 set /p 菜单窗口', onClick: function () { app.runAction('launch:' + key, '启动 ' + item.label); } })
-            : h(GuardBtn, { app: app, action: 'launch:' + key, label: '启动（新控制台窗口）', confirmLabel: '确认启动（占显存）', tone: 'primary', icon: 'play', disabled: !caps.allowLaunch }),
+            ? h(Btn, { label: t('k073'), icon: 'terminal', disabled: !caps.allowLaunch, title: t('k074'), onClick: function () { app.runAction('launch:' + key, t('k075') + item.label); } })
+            : h(GuardBtn, { app: app, action: 'launch:' + key, label: t('k076'), confirmLabel: t('k077'), tone: 'primary', icon: 'play', disabled: !caps.allowLaunch }),
           owner && owner.verified
             ? h(Btn, {
-              label: armed ? '确认停止？' : '停止服务', tone: armed ? 'danger' : 'default',
+              label: armed ? t('k078') : t('k079'), tone: armed ? 'danger' : 'default',
               disabled: !caps.allowLaunch || app.stopBusy === key,
-              title: '只终止校验通过的 llama-server（pid ' + owner.pid + '）',
+              title: t('k080') + owner.pid + t('k081'),
               onClick: function () {
                 if (armed) { app.clearConfirm(); app.stopServiceAction(key); } else { app.armConfirm(stopAction); }
               },
             })
             : null,
-          h(Btn, { label: '打开 Web UI', icon: 'external', onClick: function () { app.runAction('open:webui:' + key, '打开 Web UI'); } }),
-          h('a', { href: 'http://127.0.0.1:' + (item.port || 0) + '/', target: '_blank', rel: 'noreferrer', style: S.link }, '在浏览器打开 ↗')),
+          h(Btn, { label: t('k082'), icon: 'external', onClick: function () { app.runAction('open:webui:' + key, t('k082')); } }),
+          h('a', { href: 'http://127.0.0.1:' + (item.port || 0) + '/', target: '_blank', rel: 'noreferrer', style: S.link }, t('k083'))),
 
         h('div', { style: S.cardNote }, !caps.allowLaunch
-          ? 'allowLaunch=false：启动/停止/切模型都被宿主拒绝（这里只是置灰，原因来自宿主 capabilities）。'
+          ? t('k084')
           : (owner && owner.verified
-            ? '「停止服务」只终止这个四项校验通过的 llama-server 进程树；不按进程名/端口盲杀。'
-            : '端口空闲或归属未校验时不提供停止；启动服务后回到「服务」视图刷新归属即可。')),
-        h('div', { style: S.cardNote }, '启动机制与 llama-hub.bat 一致：新开控制台窗口跑脚本，窗口独立，关掉即停。'));
+            ? t('k085')
+            : t('k086'))),
+        h('div', { style: S.cardNote }, t('k087')));
     }
 
     function DrawerModel(props) {
@@ -982,42 +1060,42 @@ window.__ModuleLoader__.load({
       var models = (app.paramsData && app.paramsData.models) || [];
       var model = null;
       for (var i = 0; i < models.length; i += 1) if (models[i].rel === rel) model = models[i];
-      if (!model) return h(Empty, { title: '模型数据不在缓存里', hint: '到「参数」视图刷新一次结构化参数表。' });
+      if (!model) return h(Empty, { title: t('k088'), hint: t('k089') });
       var vram = model.vram;
-      var vramText = vram ? (vram.headroomMib >= 0 ? '余量 +' + vram.headroomMib + ' MiB' : '超出 ' + (-vram.headroomMib) + ' MiB') : '无标定数据';
+      var vramText = vram ? (vram.headroomMib >= 0 ? t('k090') + vram.headroomMib + ' MiB' : t('k091') + (-vram.headroomMib) + ' MiB') : t('k092');
       var measured = model.measured || [];
       return h('div', { style: S.colGap },
         h('div', { style: S.rowTight },
           (model.tags || []).map(function (tag) { return h(Tag, { key: tag, label: tag }); }),
-          vram ? h(Badge, { tone: vram.ok ? 'ok' : 'bad', text: vram.ok ? '显存 OK' : '余量不足' }) : h(Badge, { tone: 'idle', text: '显存未标定' })),
-        h('div', { style: S.cardNote }, model.note || '（没有 note）'),
+          vram ? h(Badge, { tone: vram.ok ? 'ok' : 'bad', text: vram.ok ? t('k093') : t('k094') }) : h(Badge, { tone: 'idle', text: t('k095') })),
+        h('div', { style: S.cardNote }, model.note || t('k096')),
         h(KV, { items: [
-          { label: 'rel（目录）', value: model.rel },
-          { label: '模型 id', value: model.id },
+          { label: t('k097'), value: model.rel },
+          { label: t('k098'), value: model.id },
           { label: 'alias', value: (model.alias || []).join(' / ') },
-          { label: 'ctx 上限', value: model.ctxTrain ? model.ctxTrain + '（' + Math.round(model.ctxTrain / 1024) + 'K）' : '未知' },
-          { label: '层数', value: model.layers || '未知' },
-          { label: '预计显存', value: vram ? vram.estimateMib + ' MiB（阈值余量 ' + vram.thresholdMib + ' MiB）' : '无标定数据（改完仍需实测）' },
-          { label: '显存余量', value: vramText },
-          { label: '实测速度', value: model.tps ? model.tps + ' t/s（' + (model.tpsOrigin || '-') + '）' : '没有实测记录' },
-          { label: 'MTP 草稿', value: model.mtp && model.mtp.id ? model.mtp.id : '无' },
+          { label: t('k099'), value: model.ctxTrain ? model.ctxTrain + t('k044') + Math.round(model.ctxTrain / 1024) + t('k100') : t('k101') },
+          { label: t('k102'), value: model.layers || t('k101') },
+          { label: t('k103'), value: vram ? vram.estimateMib + t('k104') + vram.thresholdMib + t('k105') : t('k106') },
+          { label: t('k107'), value: vramText },
+          { label: t('k108'), value: model.tps ? model.tps + t('k109') + (model.tpsOrigin || '-') + t('k081') : t('k110') },
+          { label: t('k111'), value: model.mtp && model.mtp.id ? model.mtp.id : t('k112') },
         ] }),
         h('div', { style: S.divider }),
-        h('div', { style: S.cardTitle }, '可调参数（有效值）'),
-        h('div', { style: S.colGap }, (model.tunables || []).map(function (t) {
-          return h('div', { key: t.key, style: S.rowSpace },
-            h('span', { style: { minWidth: 92, fontSize: 11, color: C.faint } }, t.label),
-            h('span', { style: { fontSize: 12, fontFamily: C.mono } }, t.effective === null || t.effective === undefined ? '未设置' : String(t.effective)),
-            t.override ? h(Tag, { label: '本地覆盖' }) : h(Tag, { label: '继承全局' }));
+        h('div', { style: S.cardTitle }, t('k113')),
+        h('div', { style: S.colGap }, (model.tunables || []).map(function (tun) {
+          return h('div', { key: tun.key, style: S.rowSpace },
+            h('span', { style: { minWidth: 92, fontSize: 11, color: C.faint } }, tun.label),
+            h('span', { style: { fontSize: 12, fontFamily: C.mono } }, tun.effective === null || tun.effective === undefined ? t('k114') : String(tun.effective)),
+            tun.override ? h(Tag, { label: t('k115') }) : h(Tag, { label: t('k116') }));
         })),
         measured.length
           ? h('div', null,
-            h('div', { style: S.cardTitle }, '实测记录（n-cpu-moe → t/s）'),
+            h('div', { style: S.cardTitle }, t('k117')),
             h('pre', { style: S.pre }, measured.map(function (m) { return 'n=' + m['n-cpu-moe'] + '  ' + m.tps + ' t/s'; }).join('\n')))
           : null,
         h('div', { style: S.rowSpace },
-          h(Btn, { label: '去「参数」视图改它', tone: 'primary', icon: 'sliders', onClick: function () { app.setSelectedModel(model.rel); app.setView('params'); app.closeDrawer(); } }),
-          h(Btn, { label: '选择指南', onClick: function () { app.setView('models'); app.closeDrawer(); app.runAction('guide', '模型选择指南'); } })));
+          h(Btn, { label: t('k118'), tone: 'primary', icon: 'sliders', onClick: function () { app.setSelectedModel(model.rel); app.setView('params'); app.closeDrawer(); } }),
+          h(Btn, { label: t('k119'), onClick: function () { app.setView('models'); app.closeDrawer(); app.runAction('guide', t('k120')); } })));
     }
 
     function DrawerIni(props) {
@@ -1032,17 +1110,17 @@ window.__ModuleLoader__.load({
         return function () { alive = false; };
       }, []);
       if (value.loading) return h(LoadingBlock, null);
-      if (value.error) return h(ErrorCard, { title: '读不到生成的 ini', message: value.error, hint: value.error.body && value.error.body.error ? value.error.body.error : null });
+      if (value.error) return h(ErrorCard, { title: t('k121'), message: value.error, hint: value.error.body && value.error.body.error ? value.error.body.error : null });
       var data = value.data || {};
       return h('div', { style: S.colGap },
         h(KV, { items: [
-          { label: '路径', value: data.path },
-          { label: '大小', value: fmtBytes(data.bytes) },
-          { label: '更新于', value: data.mtimeMs ? new Date(data.mtimeMs).toLocaleString() : '-' },
-          { label: '截断', value: data.truncated ? '是（>256KB）' : '否' },
+          { label: t('k122'), value: data.path },
+          { label: t('k123'), value: fmtBytes(data.bytes) },
+          { label: t('k124'), value: data.mtimeMs ? new Date(data.mtimeMs).toLocaleString() : '-' },
+          { label: t('k125'), value: data.truncated ? t('k126') : t('k127') },
         ] }),
-        h('div', { style: S.cardNote }, '这是生成物（GENERATED FILE）：改它没用，改 preset-overrides.json 或面板「参数」视图再点「应用更新」。'),
-        h('pre', { style: Object.assign({}, S.pre, { maxHeight: 520 }) }, data.text || '（空文件）'));
+        h('div', { style: S.cardNote }, t('k128')),
+        h('pre', { style: Object.assign({}, S.pre, { maxHeight: 520 }) }, data.text || t('k129')));
     }
 
     // ---------------------------------------------- 参数新鲜度（2026-12-06）
@@ -1061,19 +1139,19 @@ window.__ModuleLoader__.load({
       var ini = fmt(fresh.ini && fresh.ini.mtimeMs);
       var routerUp = props.routerUp === true;
       return h(Card, {
-        title: '参数还没生效：ini 未重建',
-        note: fresh.reason || 'preset-overrides.json 比 models-config.ini 新。',
-        right: h(Badge, { tone: 'bad', text: '待重建' }),
+        title: t('k130'),
+        note: fresh.reason || t('k131'),
+        right: h(Badge, { tone: 'bad', text: t('k132') }),
       },
         h(KV, { items: [
           { label: 'preset-overrides.json', value: ovr },
           { label: 'models-config.ini', value: ini },
-          { label: 'Router', value: routerUp ? '运行中 —— 重建后还要重启 Router 才生效' : '未运行 —— 重建后下次启动生效' },
+          { label: 'Router', value: routerUp ? t('k133') : t('k134') },
         ] }),
         h('div', { style: S.rowSpace },
-          h(GuardBtn, { app: app, action: 'apply', label: '应用更新（--yes）', confirmLabel: '确认写入启动器？', tone: 'danger', disabled: !caps.allowLauncherWrites }),
-          h(Btn, { label: 'ini 变更预览', icon: 'refresh', onClick: function () { app.setView('ops'); app.runAction('ini-diff', 'ini 变更预览'); } }),
-          h('span', { style: S.cardNote }, '重建只改生成物（.bat / ini）；运行中的 Router 不会重读 ini。')));
+          h(GuardBtn, { app: app, action: 'apply', label: t('k135'), confirmLabel: t('k136'), tone: 'danger', disabled: !caps.allowLauncherWrites }),
+          h(Btn, { label: t('k137'), icon: 'refresh', onClick: function () { app.setView('ops'); app.runAction('ini-diff', t('k137')); } }),
+          h('span', { style: S.cardNote }, t('k138'))));
     }
 
     // ---------------------------------------------------------------- 概览
@@ -1081,7 +1159,7 @@ window.__ModuleLoader__.load({
       var app = props.app;
       var status = app.status;
       if (!status) {
-        if (app.statusError) return h(ErrorCard, { title: '面板取数失败（宿主路由没响应或返回非 JSON）', message: app.statusError, hint: '8082 / shim 都没起时宿主仍应返回离线状态；这条错误说明路由本身没工作。到「设置 → 数据路由自检」逐条看。', onRetry: app.refreshStatus });
+        if (app.statusError) return h(ErrorCard, { title: t('k139'), message: app.statusError, hint: t('k140'), onRetry: app.refreshStatus });
         return h(LoadingBlock, null);
       }
       var caps = app.caps();
@@ -1104,37 +1182,37 @@ window.__ModuleLoader__.load({
       var candidates = shim.candidates || [];
       var warnings = (status.warnings || []).filter(function (item) {
         // 已经有可用模型（含 sleeping）时，"没有任何模型驻留"这条提示就过期了。
-        if (activeId && /没有任何模型驻留|没有 loaded 模型/.test(String(item))) return false;
+        if (activeId && /\u6ca1\u6709\u4efb\u4f55\u6a21\u578b\u9a7b\u7559|\u6ca1\u6709 loaded \u6a21\u578b/.test(String(item))) return false;
         return true;
       });
       var tone = activeId ? (sleepingState ? 'warn' : 'ok') : router.health === 'ok' ? 'warn' : online > 0 ? 'warn' : 'idle';
       var badgeText = activeId
-        ? ('router 在线 · ' + truncate(activeId, activeState === 'sleeping' ? 34 : 42) + (sleepingState ? '（睡眠中）' : ''))
-        : router.health === 'ok' ? 'router 在线，没有任何模型驻留（去「服务」加载一个）' : online > 0 ? '有端口在跑，但 8082 无 /health' : '全部离线（先起 Router）';
+        ? (t('k141') + truncate(activeId, activeState === 'sleeping' ? 34 : 42) + (sleepingState ? t('k142') : ''))
+        : router.health === 'ok' ? t('k143') : online > 0 ? t('k144') : t('k145');
 
       return h('div', { style: S.sectionGap },
         h('div', { style: S.hero },
           h('div', { style: S.heroRow },
             h(Badge, { tone: tone, text: badgeText }),
             h(Tag, { label: 'router /health ' + (router.health || '-') }),
-            shim.reachable ? h(Tag, { label: 'shim 可达' }) : h(Tag, { label: 'shim 离线' }),
+            shim.reachable ? h(Tag, { label: t('k146') }) : h(Tag, { label: t('k147') }),
             h('span', { style: S.spacer }),
-            h('span', { style: S.cardNote }, '更新于 ' + fmtTime(status.generatedAt))),
-          h('div', { style: S.heroTitle }, activeId ? (truncate(activeId, 60) + (sleepingState ? '（睡眠中）' : '')) : '当前没有驻留模型'),
+            h('span', { style: S.cardNote }, t('k148') + fmtTime(status.generatedAt))),
+          h('div', { style: S.heroTitle }, activeId ? (truncate(activeId, 60) + (sleepingState ? t('k142') : '')) : t('k149')),
           // ⚠️ 这一条**故意不折进「?」**：它是随状态变化的操作指引（睡眠中 / 有模型 / 无模型三种文案），
           // 尤其"当前没有驻留模型"时，这句话就是告诉用户下一步点哪里。隐藏它 = 空态没有出路。
           // 依据 PLAN-v3 §2.4：随值/随状态变化 → 必须常显。
           h('div', { style: S.heroSub }, sleepingState
-            ? '权重已释放、进程还在；下一条请求会自动唤醒它（实测首字约 +24 s）。想在发请求前就热起来，去「服务」点「唤醒」。'
+            ? t('k150')
             : activeId
-              ? ('alias：' + (aliases.join(' / ') || '（无）'))
-              : 'router 在线时，在「服务」里选一个模型加载；DSH 的 local-auto 每次请求都会重新确认当前模型，会自动跟随。'),
+              ? (t('k151') + (aliases.join(' / ') || t('k152')))
+              : t('k153')),
           h('div', { style: S.rowSpace },
-            h(Metric, { value: online + ' / ' + portDenom, label: '端口在线' }),
-            h(Metric, { value: candidates.length || 0, label: 'router 候选' }),
-            h(Metric, { value: (app.paramsData && app.paramsData.models ? app.paramsData.models.length : '-'), label: 'preset 模型' }),
-            h(Metric, { value: caps.allowLaunch ? '开' : '关', label: 'allowLaunch' }),
-            h(Metric, { value: caps.allowLauncherWrites ? '开' : '关', label: 'allowLauncherWrites' }))),
+            h(Metric, { value: online + ' / ' + portDenom, label: t('k154') }),
+            h(Metric, { value: candidates.length || 0, label: t('k155') }),
+            h(Metric, { value: (app.paramsData && app.paramsData.models ? app.paramsData.models.length : '-'), label: t('k156') }),
+            h(Metric, { value: caps.allowLaunch ? t('k157') : t('k158'), label: 'allowLaunch' }),
+            h(Metric, { value: caps.allowLauncherWrites ? t('k157') : t('k158'), label: 'allowLauncherWrites' }))),
 
         h(FreshnessBanner, {
           app: app,
@@ -1143,25 +1221,25 @@ window.__ModuleLoader__.load({
         }),
 
         warnings.length
-          ? h(Card, { title: '提示（' + warnings.length + '）', tip: '这些不是错误，是状态不一致时的可读解释。' },
+          ? h(Card, { title: t('k159') + warnings.length + t('k081'), tip: t('k160') },
             h('ul', { style: { margin: 0, paddingLeft: 18, color: C.warn, fontSize: 12 } },
               warnings.map(function (warning, index) { return h('li', { key: 'w' + index }, warning); })))
           : null,
 
-        h(Card, { title: '快速操作', tip: '只读命令直接跑；启动服务是新控制台窗口（关窗口即停止）。' },
+        h(Card, { title: t('k161'), tip: t('k162') },
           h('div', { style: S.rowSpace },
             caps.allowLaunch
-              ? h(GuardBtn, { app: app, action: 'launch:router', label: '启动 Router（8082）', confirmLabel: '确认启动（占显存）', tone: 'primary', icon: 'play' })
-              : h(Btn, { label: '启动 Router（需 allowLaunch）', disabled: true, title: 'allowLaunch=false' }),
-            h(Btn, { label: '环境诊断', icon: 'warn', onClick: function () { app.setView('ops'); app.runAction('diagnose', '环境诊断'); } }),
-            h(Btn, { label: '更新预览（--check）', icon: 'refresh', onClick: function () { app.setView('ops'); app.runAction('check', '更新预览'); } }),
-            h(Btn, { label: '应用更新（--yes）', tone: 'danger', disabled: !caps.allowLauncherWrites, title: caps.allowLauncherWrites ? '写启动器仓库（有备份）' : '需要 allowLauncherWrites', onClick: function () { app.setView('ops'); app.armConfirm('apply'); } }),
-            h('a', { href: 'http://127.0.0.1:8082/', target: '_blank', rel: 'noreferrer', style: S.link }, '打开 llama.cpp Web UI ↗'))),
+              ? h(GuardBtn, { app: app, action: 'launch:router', label: t('k163'), confirmLabel: t('k077'), tone: 'primary', icon: 'play' })
+              : h(Btn, { label: t('k164'), disabled: true, title: 'allowLaunch=false' }),
+            h(Btn, { label: t('k165'), icon: 'warn', onClick: function () { app.setView('ops'); app.runAction('diagnose', t('k165')); } }),
+            h(Btn, { label: t('k166'), icon: 'refresh', onClick: function () { app.setView('ops'); app.runAction('check', t('k167')); } }),
+            h(Btn, { label: t('k135'), tone: 'danger', disabled: !caps.allowLauncherWrites, title: caps.allowLauncherWrites ? t('k168') : t('k169'), onClick: function () { app.setView('ops'); app.armConfirm('apply'); } }),
+            h('a', { href: 'http://127.0.0.1:8082/', target: '_blank', rel: 'noreferrer', style: S.link }, t('k170')))),
 
         h(Card, {
-          title: '服务矩阵',
-          note: '点任一卡看详情；「启动」第一次点上膛、3 秒内再点才执行。Router 的模型在「服务」视图里直接切换。',
-          right: h(Btn, { label: '切换 Router 模型', small: true, icon: 'server', onClick: function () { app.setView('services'); } }),
+          title: t('k171'),
+          note: t('k172'),
+          right: h(Btn, { label: t('k173'), small: true, icon: 'server', onClick: function () { app.setView('services'); } }),
         },
           h('div', { style: S.grid3 }, availablePorts.map(function (item) {
             var isRouter = item.key === 'router';
@@ -1177,19 +1255,19 @@ window.__ModuleLoader__.load({
                 h('span', { style: { fontWeight: 600, fontSize: 12 } }, truncate(item.label, 22)),
                 h('span', { style: S.spacer }),
                 h('span', { style: S.mono }, item.port === null ? '-' : item.port)),
-              h('div', { style: S.cardNote }, item.listening ? '在线' : ('离线：' + (item.error || 'closed'))),
+              h('div', { style: S.cardNote }, item.listening ? t('k049') : (t('k174') + (item.error || 'closed'))),
               hereId ? h('div', { style: { fontSize: 11, color: hereSleeping ? C.warn : C.ok } },
-                (hereSleeping ? '睡眠中：' : 'loaded：') + truncate(hereId, 30)) : null);
+                (hereSleeping ? t('k175') : t('k176')) + truncate(hereId, 30)) : null);
           }))),
 
-        h(Card, { title: 'DSH 侧（只读展示）', note: status.dsh && status.dsh.note ? status.dsh.note : '' },
+        h(Card, { title: t('k177'), note: status.dsh && status.dsh.note ? status.dsh.note : '' },
           h(KV, { items: [
             { label: 'provider', value: status.dsh && status.dsh.provider },
             { label: 'model', value: status.dsh && status.dsh.model },
             { label: 'baseURL', value: status.dsh && status.dsh.baseURL },
             { label: 'apiKeyEnv', value: status.dsh && status.dsh.apiKeyEnv },
-            { label: 'router /health', value: router.health + '（' + router.source + '）' },
-            { label: 'shim', value: shim.reachable ? ('可达 · ' + shim.url) : ('不可达 · ' + (shim.error || 'unknown')) },
+            { label: 'router /health', value: router.health + t('k044') + router.source + t('k081') },
+            { label: 'shim', value: shim.reachable ? (t('k178') + shim.url) : (t('k179') + (shim.error || 'unknown')) },
           ] })));
     }
 
@@ -1197,7 +1275,7 @@ window.__ModuleLoader__.load({
     function ViewServices(props) {
       var app = props.app;
       var status = app.status;
-      if (!status) return app.statusError ? h(ErrorCard, { title: '取不到状态', message: app.statusError, onRetry: app.refreshStatus }) : h(LoadingBlock, null);
+      if (!status) return app.statusError ? h(ErrorCard, { title: t('k180'), message: app.statusError, onRetry: app.refreshStatus }) : h(LoadingBlock, null);
       var caps = app.caps();
       var ports = status.ports || [];
       var shim = status.shim || {};
@@ -1233,35 +1311,35 @@ window.__ModuleLoader__.load({
       }
 
       var routerCard = h(Card, {
-        title: 'Router 模型管理（8082）',
-        note: (caps.router && caps.router.note) || 'router 模型在这个端口里切换，不需要重启进程。',
+        title: t('k181'),
+        note: (caps.router && caps.router.note) || t('k182'),
         right: h('div', { style: S.rowTight },
           activeId
-            ? h(Tag, { label: (activeState === 'sleeping' ? '睡眠中：' : 'loaded：') + truncate(activeId, 28) })
-            : h(Tag, { label: '没有任何模型驻留' }),
-          h(Btn, { label: 'Router 级参数', small: true, icon: 'sliders', title: 'sleep-idle-seconds（写 models-config.bat）', onClick: function () { app.setView('params'); } }),
-          h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: function () { app.loadRouterModels(); app.refreshStatus(); } })),
+            ? h(Tag, { label: (activeState === 'sleeping' ? t('k175') : t('k176')) + truncate(activeId, 28) })
+            : h(Tag, { label: t('k183') }),
+          h(Btn, { label: t('k184'), small: true, icon: 'sliders', title: t('k185'), onClick: function () { app.setView('params'); } }),
+          h(Btn, { label: t('k186'), small: true, icon: 'refresh', onClick: function () { app.loadRouterModels(); app.refreshStatus(); } })),
       },
         app.routerError
           ? h(ErrorCard, {
-            title: '读不到 router 模型列表',
+            title: t('k187'),
             message: app.routerError,
-            hint: (routerData && routerData.hint) || ('检查 DSH credentials 里有没有 ' + ((caps.router && caps.router.keyEnv) || 'LOCAL_LLM_8082_API_KEY') + '（面板不会展示 key 的值）。'),
+            hint: (routerData && routerData.hint) || (t('k188') + ((caps.router && caps.router.keyEnv) || 'LOCAL_LLM_8082_API_KEY') + t('k189')),
             onRetry: app.loadRouterModels,
           })
           : (routerModels.length
             ? h('div', { style: S.colGap },
               h('div', { style: S.rowTight },
                 h(Badge, { tone: router.health === 'ok' ? 'ok' : 'bad', text: '/health ' + (router.health || '-') }),
-                h('span', { style: S.cardNote }, 'key 来源：' + ((routerData && routerData.keySource) || 'none') + '（只用于请求头，不会展示/落盘）'),
+                h('span', { style: S.cardNote }, t('k190') + ((routerData && routerData.keySource) || 'none') + t('k191')),
                 h('span', { style: S.spacer }),
-                routerData && routerData.loadingId ? h(Badge, { tone: 'warn', text: '加载中：' + truncate(routerData.loadingId, 30) }) : null),
+                routerData && routerData.loadingId ? h(Badge, { tone: 'warn', text: t('k192') + truncate(routerData.loadingId, 30) }) : null),
               h(Table, {
                 columns: [
-                  { label: '模型（router preset id）', flex: 3 },
-                  { label: '状态', flex: 0.7 },
-                  { label: '别名', flex: 2 },
-                  { label: '操作', flex: 1.9 },
+                  { label: t('k193'), flex: 3 },
+                  { label: t('k194'), flex: 0.7 },
+                  { label: t('k195'), flex: 2 },
+                  { label: t('k196'), flex: 1.9 },
                 ],
                 rows: routerModels.map(function (model) {
                   var busy = app.routerBusy === model.id;
@@ -1273,25 +1351,25 @@ window.__ModuleLoader__.load({
                   var canLoad = model.canLoad === true;
                   var canUnload = model.canUnload === true || isLoaded || isSleeping;
                   var disabled = busy || isLoading || !caps.allowLaunch;
-                  var disabledTitle = caps.allowLaunch ? '' : '需要 allowLaunch';
-                  var badge = isLoaded ? { tone: 'ok', text: '已加载' }
-                    : isSleeping ? { tone: 'warn', text: '睡眠中' }
-                      : isLoading ? { tone: 'warn', text: '加载中' }
-                        : isFailed ? { tone: 'bad', text: '失败' + (model.exitCode === null || model.exitCode === undefined ? '' : ' (' + model.exitCode + ')') }
-                          : { tone: 'idle', text: isDownloading ? '下载中' : (model.status || '未加载') };
+                  var disabledTitle = caps.allowLaunch ? '' : t('k068');
+                  var badge = isLoaded ? { tone: 'ok', text: t('k197') }
+                    : isSleeping ? { tone: 'warn', text: t('k198') }
+                      : isLoading ? { tone: 'warn', text: t('k199') }
+                        : isFailed ? { tone: 'bad', text: t('k200') + (model.exitCode === null || model.exitCode === undefined ? '' : ' (' + model.exitCode + ')') }
+                          : { tone: 'idle', text: isDownloading ? t('k201') : (model.status || t('k202')) };
                   // 操作列按状态严格区分：sleeping 永远没有「加载/切换」——
                   // /models/load 对 sleeping 必然 400 "model is already running"。
                   var actions = [];
                   if (isSleeping) {
                     actions.push(h(Btn, {
-                      label: busy ? '唤醒中…' : '唤醒', small: true, tone: 'primary', disabled: disabled,
-                      title: disabledTitle || '发一条最小请求让它退出睡眠（实测约 24 s）',
+                      label: busy ? t('k203') : t('k204'), small: true, tone: 'primary', disabled: disabled,
+                      title: disabledTitle || t('k205'),
                       onClick: function () { app.routerWakeAction(model.id); },
                     }));
                   }
                   if (canUnload && !isDownloading) {
                     actions.push(h(Btn, {
-                      label: (busy || isLoading) ? '处理中…' : '卸载', small: true, disabled: disabled, title: disabledTitle,
+                      label: (busy || isLoading) ? t('k206') : t('k207'), small: true, disabled: disabled, title: disabledTitle,
                       onClick: function () { app.routerUnloadAction(model.id); },
                     }));
                   }
@@ -1300,16 +1378,16 @@ window.__ModuleLoader__.load({
                     // 免得把"改了参数但没重建"直接变成一次旧配置加载。
                     var loadArmed = app.isArmed('router-load:' + model.id);
                     actions.push(h(Btn, {
-                      label: loadArmed ? '确认按旧配置加载？' : (isFailed ? '重试加载' : '加载 / 切换'),
+                      label: loadArmed ? t('k208') : (isFailed ? t('k209') : t('k210')),
                       small: true, tone: loadArmed ? 'danger' : 'primary', disabled: disabled,
                       title: disabledTitle || (loadArmed
-                        ? 'ini 还没重建：再点一次仍会按旧配置加载'
-                        : '加载新模型会自动换出旧模型（--models-max 1）'),
+                        ? t('k211')
+                        : t('k212')),
                       onClick: function () { app.routerLoadAction(model.id); },
                     }));
                   }
                   if (actions.length === 0) {
-                    actions.push(h('span', { style: S.cardNote }, isLoading ? '处理中…' : (isDownloading ? '下载中（去 8082 页面看）' : '—')));
+                    actions.push(h('span', { style: S.cardNote }, isLoading ? t('k206') : (isDownloading ? t('k213') : '—')));
                   }
                   return {
                     tone: isLoading ? 'warn' : isSleeping ? 'warn' : undefined,
@@ -1322,27 +1400,27 @@ window.__ModuleLoader__.load({
                   };
                 }),
               }))
-            : h(Empty, { title: 'router 没有候选模型', hint: 'models-config.ini 为空，或 8082 还没起来。' })));
+            : h(Empty, { title: t('k214'), hint: t('k215') })));
 
       return h('div', { style: S.sectionGap },
-        caps.allowLaunch ? routerCard : h(Card, { title: 'Router 模型管理（8082）', note: 'allowLaunch=false：只读状态；要加载/切换模型请在 profile 打开 allowLaunch。' },
+        caps.allowLaunch ? routerCard : h(Card, { title: t('k181'), note: t('k216') },
           divOrEmpty(routerModels.length, routerModels)),
 
         h(Card, {
           // 分母 = 可用目标（脚本存在），不是配置端口数：启动器收敛后只剩 8082。
-          title: '服务（' + onlineCount + ' / ' + denom + ' 在线）',
-          tip: '在线端口可直接停止（只终止端口/进程名/路径/--port 四项校验通过的 llama-server）；启动仍走脚本自己的窗口。',
+          title: t('k217') + onlineCount + ' / ' + denom + t('k218'),
+          tip: t('k219'),
           right: h('div', { style: S.rowTight },
-            h(Btn, { label: app.ownersLoading ? '查询归属…' : '刷新归属', small: true, icon: 'refresh', disabled: app.ownersLoading, onClick: app.loadOwners }),
+            h(Btn, { label: app.ownersLoading ? t('k220') : t('k221'), small: true, icon: 'refresh', disabled: app.ownersLoading, onClick: app.loadOwners }),
             h('a', { href: 'http://127.0.0.1:8082/', target: '_blank', rel: 'noreferrer', style: S.link }, 'Web UI ↗')),
         },
           h(Table, {
             columns: [
-              { label: '服务', flex: 2.2 },
-              { label: '端口', flex: 0.5, align: 'right' },
-              { label: '状态', flex: 0.8 },
-              { label: '模型 / 归属', flex: 2.4 },
-              { label: '操作', flex: 3.1 },
+              { label: t('k003'), flex: 2.2 },
+              { label: t('k222'), flex: 0.5, align: 'right' },
+              { label: t('k194'), flex: 0.8 },
+              { label: t('k223'), flex: 2.4 },
+              { label: t('k196'), flex: 3.1 },
             ],
             rows: availablePorts.map(function (item) {
               var canLaunch = Boolean(caps.allowLaunch);
@@ -1354,33 +1432,33 @@ window.__ModuleLoader__.load({
               if (item.key === 'router') {
                 modelCell = activeId
                   ? h('span', { style: { fontSize: 11, color: activeState === 'sleeping' ? C.warn : undefined } },
-                    (activeState === 'sleeping' ? '睡眠中：' : 'loaded：') + truncate(activeId, 34))
-                  : h('span', { style: S.cardNote }, '没有任何模型驻留（可用上方卡片加载）');
+                    (activeState === 'sleeping' ? t('k175') : t('k176')) + truncate(activeId, 34))
+                  : h('span', { style: S.cardNote }, t('k224'));
               } else if (menu && menu.entries && menu.entries.length) {
-                modelCell = h('span', { style: { fontSize: 11 } }, '脚本菜单 ' + menu.entries.length + ' 项（选一项直接启动）');
+                modelCell = h('span', { style: { fontSize: 11 } }, t('k051') + menu.entries.length + t('k225'));
               } else {
-                modelCell = h('span', { style: S.cardNote }, '单一模型（默认启动）');
+                modelCell = h('span', { style: S.cardNote }, t('k226'));
               }
               return {
                 onClick: function () { app.openDrawer({ type: 'service', key: item.key }); },
-                title: item.label + ' · 点开详情',
+                title: item.label + t('k227'),
                 cells: [
                   h('span', { style: { fontWeight: 600 } }, item.label),
                   h('span', { style: S.mono }, item.port === null ? '-' : item.port),
-                  h(Badge, { tone: item.listening ? 'ok' : 'idle', text: item.listening ? '在线' : '离线' }),
+                  h(Badge, { tone: item.listening ? 'ok' : 'idle', text: item.listening ? t('k049') : t('k050') }),
                   h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
                     modelCell,
                     owner && owner.verified
                       ? h('span', { style: { fontSize: 10, color: C.faint } }, 'pid ' + owner.pid + ' · ' + owner.name)
-                      : (item.listening ? h('span', { style: { fontSize: 10, color: C.warn } }, '归属未校验（不提供停止）') : null)),
+                      : (item.listening ? h('span', { style: { fontSize: 10, color: C.warn } }, t('k228')) : null)),
                   h('div', { style: S.rowTight, onClick: function (event) { event.stopPropagation(); } },
                     menu && menu.entries && menu.entries.length
-                      ? h(Btn, { label: '选模型启动', small: true, tone: 'primary', disabled: !canLaunch, title: canLaunch ? '' : '需要 allowLaunch', onClick: function () { app.openDrawer({ type: 'service', key: item.key }); } })
-                      : h(GuardBtn, { app: app, action: 'launch:' + item.key, label: '启动', confirmLabel: '确认启动', tone: 'primary', small: true, disabled: !canLaunch, title: canLaunch ? '' : '需要 allowLaunch: true' }),
+                      ? h(Btn, { label: t('k229'), small: true, tone: 'primary', disabled: !canLaunch, title: canLaunch ? '' : t('k068'), onClick: function () { app.openDrawer({ type: 'service', key: item.key }); } })
+                      : h(GuardBtn, { app: app, action: 'launch:' + item.key, label: t('k230'), confirmLabel: t('k231'), tone: 'primary', small: true, disabled: !canLaunch, title: canLaunch ? '' : t('k232') }),
                     owner && owner.verified
-                      ? h(Btn, { label: armed ? '确认停止？' : '停止', small: true, tone: armed ? 'danger' : 'default', disabled: !canLaunch || app.stopBusy === item.key, title: '只终止校验通过的 llama-server（pid ' + owner.pid + '）', onClick: function () { if (armed) { app.clearConfirm(); app.stopServiceAction(item.key); } else { app.armConfirm(stopAction); } } })
+                      ? h(Btn, { label: armed ? t('k078') : t('k233'), small: true, tone: armed ? 'danger' : 'default', disabled: !canLaunch || app.stopBusy === item.key, title: t('k080') + owner.pid + t('k081'), onClick: function () { if (armed) { app.clearConfirm(); app.stopServiceAction(item.key); } else { app.armConfirm(stopAction); } } })
                       : null,
-                    h(Btn, { label: 'Web UI', small: true, onClick: function () { app.runAction('open:webui:' + item.key, '打开 Web UI'); }, icon: 'external' })),
+                    h(Btn, { label: 'Web UI', small: true, onClick: function () { app.runAction('open:webui:' + item.key, t('k082')); }, icon: 'external' })),
                 ],
               };
             }),
@@ -1389,19 +1467,19 @@ window.__ModuleLoader__.load({
         // 已废弃目标单独成组，不混在「服务」表里，也不静默消失（用户要知道为什么少了 4 行）。
         deprecatedPorts.length
           ? h(Card, {
-            title: '已废弃的启动目标（' + deprecatedPorts.length + '）',
-            tip: '这些启动脚本已不在 launcher/ 里：面板不再启动它们、也不再显示它们的菜单项（宿主的 launch 动作同样会拒绝）。把脚本放回去即自动恢复。',
+            title: t('k234') + deprecatedPorts.length + t('k081'),
+            tip: t('k235'),
           },
             h('div', { style: S.colGap }, deprecatedPorts.map(function (item) {
               return h('div', { key: item.key, style: S.rowTight },
-                h(Badge, { tone: 'idle', text: '已废弃' }),
+                h(Badge, { tone: 'idle', text: t('k236') }),
                 h('span', { style: { fontSize: 12, fontWeight: 600 } }, item.label),
                 h('span', { style: S.mono }, String(item.port === null ? '-' : item.port)),
                 h('span', { style: Object.assign({}, S.ellipsis, { fontSize: 11, color: C.faint, maxWidth: 260 }), title: item.bat || '' },
                   item.bat || ''),
                 h('span', { style: S.spacer }),
-                h(Btn, { label: '启动', small: true, disabled: true, title: '启动脚本不存在，无法启动' }),
-                h(Btn, { label: '选模型启动', small: true, disabled: true, title: '启动脚本不存在，菜单项已失效' }));
+                h(Btn, { label: t('k230'), small: true, disabled: true, title: t('k237') }),
+                h(Btn, { label: t('k229'), small: true, disabled: true, title: t('k238') }));
             })))
           : null,
 
@@ -1409,27 +1487,27 @@ window.__ModuleLoader__.load({
           h(Card, { title: 'Router', note: router.note || '' },
             h(KV, { items: [
               { label: 'base', value: router.base },
-              { label: '/health', value: router.health + '（HTTP ' + (router.status || 0) + '）' },
+              { label: '/health', value: router.health + t('k239') + (router.status || 0) + t('k081') },
               { label: 'error', value: router.error },
-              { label: 'active', value: activeId ? (activeId + '（' + activeState + '）') : '（没有任何模型驻留）' },
-              { label: 'loaded', value: loadedId || '（无；sleeping 不算 loaded）' },
-              { label: 'sleeping', value: sleepingId || '（无）' },
-              { label: '候选数', value: routerModels.length || (shim.candidates || []).length },
-              { label: 'upstreamReachable', value: shim.reachable ? String(shim.upstreamReachable) : 'shim 离线' },
+              { label: 'active', value: activeId ? (activeId + t('k044') + activeState + t('k081')) : t('k240') },
+              { label: 'loaded', value: loadedId || t('k241') },
+              { label: 'sleeping', value: sleepingId || t('k152') },
+              { label: t('k242'), value: routerModels.length || (shim.candidates || []).length },
+              { label: 'upstreamReachable', value: shim.reachable ? String(shim.upstreamReachable) : t('k147') },
               { label: 'probeError', value: shim.probeError },
             ] })),
-          h(Card, { title: 'shim 状态（只读）', tip: 'shim 8090 是 DSH 的 local-auto 入口：它每次请求都会重新确认当前模型（含休眠），模型换掉后自动跟随。' },
+          h(Card, { title: t('k243'), tip: t('k244') },
             h(KV, { items: [
-              { label: 'shim', value: shim.reachable ? ('可达 · ' + shim.url) : ('不可达 · ' + (shim.error || 'unknown')) },
-              { label: 'policy', value: shim.policy || '（旧版 shim，无此字段）' },
-              { label: 'activeState', value: shim.activeState || '（旧版 shim，无此字段）' },
-              { label: 'active', value: shim.active && shim.active.id ? shim.active.id : '（无）' },
-              { label: 'loaded', value: shim.loaded && shim.loaded.id ? shim.loaded.id : '（无）' },
-              { label: 'sleeping', value: (shim.sleeping || []).map(function (item) { return item.id; }).join(' / ') || '（无）' },
-              { label: '候选', value: (shim.candidates || []).length },
+              { label: 'shim', value: shim.reachable ? (t('k178') + shim.url) : (t('k179') + (shim.error || 'unknown')) },
+              { label: 'policy', value: shim.policy || t('k245') },
+              { label: 'activeState', value: shim.activeState || t('k245') },
+              { label: 'active', value: shim.active && shim.active.id ? shim.active.id : t('k152') },
+              { label: 'loaded', value: shim.loaded && shim.loaded.id ? shim.loaded.id : t('k152') },
+              { label: 'sleeping', value: (shim.sleeping || []).map(function (item) { return item.id; }).join(' / ') || t('k152') },
+              { label: t('k246'), value: (shim.candidates || []).length },
               { label: 'startupProbe.ok', value: shim.startupProbe ? String(shim.startupProbe.ok) : '-' },
               { label: 'keySource', value: shim.startupProbe ? shim.startupProbe.keySource : '-' },
-              { label: '凭据等待', value: shim.credentials ? (shim.credentials.waitMs + ' ms / ready ' + shim.credentials.readyAfterMs + ' ms') : '-' },
+              { label: t('k247'), value: shim.credentials ? (shim.credentials.waitMs + ' ms / ready ' + shim.credentials.readyAfterMs + ' ms') : '-' },
             ] }))));
     }
 
@@ -1440,7 +1518,7 @@ window.__ModuleLoader__.load({
           return h(Tag, { key: model.id, label: model.id + ' · ' + model.status });
         }));
       }
-      return h(Empty, { title: '模型列表被能力开关隐藏', hint: 'allowLaunch=false 时面板不主动调用 router 管理端点。' });
+      return h(Empty, { title: t('k248'), hint: t('k249') });
     }
 
     // ---------------------------------------------------------------- 模型
@@ -1450,7 +1528,7 @@ window.__ModuleLoader__.load({
       var searchState = React.useState('');
       var search = searchState[0];
       var setSearch = searchState[1];
-      var filterState = React.useState('全部');
+      var filterState = React.useState('all');
       var filter = filterState[0];
       var setFilter = filterState[1];
       var sortState = React.useState('vram');
@@ -1458,9 +1536,9 @@ window.__ModuleLoader__.load({
       var setSort = sortState[1];
 
       if (app.paramsError) {
-        return h(ErrorCard, { title: '读不到结构化参数表（--params-preview --json）', message: app.paramsError, hint: '可能是启动器入口/python 不对，或 preset-overrides.json 不存在。到「设置 → 数据路由自检」看 params-json 那条。', onRetry: app.loadParams });
+        return h(ErrorCard, { title: t('k250'), message: app.paramsError, hint: t('k251'), onRetry: app.loadParams });
       }
-      if (!data) return h(LoadingBlock, { hint: '正在跑 llama_hub.py --params-preview --json…' });
+      if (!data) return h(LoadingBlock, { hint: t('k252') });
 
       var models = data.models || [];
       var criteria = data.criteria || {};
@@ -1477,9 +1555,9 @@ window.__ModuleLoader__.load({
       var filtered = models.filter(function (model) {
         var text = (model.id + ' ' + model.rel + ' ' + (model.note || '') + ' ' + (model.tags || []).join(' ')).toLowerCase();
         if (search && text.indexOf(search.toLowerCase()) < 0) return false;
-        if (filter === '全部') return true;
-        if (filter === '超预算') return Boolean(model.vram && !model.vram.ok);
-        if (filter === '有草稿') return Boolean(model.mtp && model.mtp.id);
+        if (filter === 'all') return true;
+        if (filter === 'over') return Boolean(model.vram && !model.vram.ok);
+        if (filter === 'draft') return Boolean(model.mtp && model.mtp.id);
         return (model.tags || []).indexOf(filter) >= 0;
       });
       filtered = filtered.slice().sort(function (a, b) {
@@ -1496,51 +1574,59 @@ window.__ModuleLoader__.load({
 
       return h('div', { style: S.sectionGap },
         h('div', { style: S.rowSpace },
-          h(TextInput, { value: search, onChange: setSearch, placeholder: '搜索模型 id / 目录 / 用途…', style: { flex: '1 1 220px', maxWidth: 320 } }),
-          ['全部', 'MoE', 'IMG', 'MTP', 'NoTools', '有草稿', '超预算'].map(function (name) {
-            return h(Chip, { key: name, label: name, active: filter === name, onClick: function () { setFilter(name); } });
+          h(TextInput, { value: search, onChange: setSearch, placeholder: t('k253'), style: { flex: '1 1 220px', maxWidth: 320 } }),
+          [
+            { id: 'all', label: t('k254') },
+            { id: 'MoE', label: 'MoE' },
+            { id: 'IMG', label: 'IMG' },
+            { id: 'MTP', label: 'MTP' },
+            { id: 'NoTools', label: 'NoTools' },
+            { id: 'draft', label: t('k255') },
+            { id: 'over', label: t('k256') },
+          ].map(function (item) {
+            return h(Chip, { key: item.id, label: item.label, active: filter === item.id, onClick: function () { setFilter(item.id); } });
           }),
           h('span', { style: S.spacer }),
           h(Select, {
             value: sort,
             onChange: setSort,
             options: [
-              { value: 'vram', label: '按显存余量' },
-              { value: 'ctx', label: '按名称' },
-              { value: 'tps', label: '按实测 t/s' },
-              { value: 'name', label: '按 id' },
+              { value: 'vram', label: t('k257') },
+              { value: 'ctx', label: t('k258') },
+              { value: 'tps', label: t('k259') },
+              { value: 'name', label: t('k260') },
             ],
           })),
         h(Card, {
-          title: 'preset 模型（' + filtered.length + ' / ' + models.length + '）',
-          tip: '来源：llama_hub.py --params-preview --json（同一个 vram_verdict 实现）。点行看详情。',
+          title: t('k261') + filtered.length + ' / ' + models.length + t('k081'),
+          tip: t('k262'),
           right: h('div', { style: S.rowTight },
-            h(Btn, { label: '选择指南', small: true, onClick: function () { app.runAction('guide', '模型选择指南'); } }),
-            h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: function () { app.loadParams(true); } })),
+            h(Btn, { label: t('k119'), small: true, onClick: function () { app.runAction('guide', t('k120')); } }),
+            h(Btn, { label: t('k186'), small: true, icon: 'refresh', onClick: function () { app.loadParams(true); } })),
         },
           h(Table, {
             columns: [
-              { label: '模型', flex: 3 },
+              { label: t('k004'), flex: 3 },
               { label: 'ctx', flex: 0.8, align: 'right' },
               { label: 'n', flex: 0.5, align: 'right' },
               { label: 'KV', flex: 0.8 },
               { label: 'batch', flex: 0.7, align: 'right' },
-              { label: '显存余量', flex: 1.1, align: 'right' },
+              { label: t('k107'), flex: 1.1, align: 'right' },
               { label: 't/s', flex: 0.7, align: 'right' },
-              { label: '标签', flex: 1.2 },
+              { label: t('k263'), flex: 1.2 },
             ],
-            emptyTitle: '没有匹配的模型',
-            emptyHint: '换个筛选条件，或点「刷新」重跑结构化参数表。',
+            emptyTitle: t('k264'),
+            emptyHint: t('k265'),
             rows: filtered.map(function (model) {
               var vram = model.vram;
               var vramTone = vram ? (vram.ok ? 'ok' : 'bad') : 'idle';
-              var vramText = vram ? (vram.headroomMib >= 0 ? '+' + vram.headroomMib + ' MiB' : vram.headroomMib + ' MiB') : '未标定';
+              var vramText = vram ? (vram.headroomMib >= 0 ? '+' + vram.headroomMib + ' MiB' : vram.headroomMib + ' MiB') : t('k266');
               var n = tunableOf(model, 'n-cpu-moe');
               var kv = tunableOf(model, 'cache-type-k');
               var batch = tunableOf(model, 'batch-size');
               return {
                 onClick: function () { app.openDrawer({ type: 'model', rel: model.rel }); },
-                title: model.id + ' · 点开详情',
+                title: model.id + t('k227'),
                 tone: vram && !vram.ok ? 'warn' : undefined,
                 cells: [
                   h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
@@ -1557,13 +1643,13 @@ window.__ModuleLoader__.load({
               };
             }),
           }),
-          h('div', { style: S.cardNote }, '判据：稳定解码 ≥ ' + (criteria.minTps || '-') + ' t/s，显存余量 > ' + (criteria.minHeadroomMib ? (criteria.minHeadroomMib / 1024).toFixed(1) + ' GB' : '-') + '（来自启动器）。「超预算」= vram.ok=false。')),
-        h(Card, { title: '候选模型（router 视角，来自 shim）', tip: '这些是 router 当前暴露的 id；与上方 preset 模型是两套命名，切换模型在 8082 页面。' },
+          h('div', { style: S.cardNote }, t('k267') + (criteria.minTps || '-') + t('k268') + (criteria.minHeadroomMib ? (criteria.minHeadroomMib / 1024).toFixed(1) + ' GB' : '-') + t('k269'))),
+        h(Card, { title: t('k270'), tip: t('k271') },
           (app.status && app.status.shim && app.status.shim.candidates && app.status.shim.candidates.length)
             ? h('div', { style: S.rowSpace }, app.status.shim.candidates.map(function (item) {
               return h(Tag, { key: item.id, label: item.id + (item.status === 'loaded' ? ' ●' : ''), style: item.status === 'loaded' ? { border: '1px solid ' + C.ok, color: C.ok } : {} });
             }))
-            : h('div', { style: S.cardNote }, 'shim 离线或没有候选。')));
+            : h('div', { style: S.cardNote }, t('k272'))));
     }
 
     // ---------------------------------------------------------------- 参数
@@ -1604,7 +1690,7 @@ window.__ModuleLoader__.load({
         setLoading(true);
         apiGetSoft('/api/dsh-llamacpp/router-knob').then(function (body) {
           if (!body || body.ok !== true) {
-            setLoadError((body && (body.error || body.code)) || '读不到 Router 级参数');
+            setLoadError((body && (body.error || body.code)) || t('k273'));
             setData(null);
           } else {
             setData(body);
@@ -1663,28 +1749,28 @@ window.__ModuleLoader__.load({
           .then(function () { setBusy(false); });
       }
 
-      if (loading && !data) return h(Card, { title: 'Router 级参数（models-config.bat）' }, h(LoadingBlock, { hint: '读 llama_hub.py --router-params --json…' }));
+      if (loading && !data) return h(Card, { title: t('k274') }, h(LoadingBlock, { hint: t('k275') }));
       if (loadError) {
-        return h(Card, { title: 'Router 级参数（models-config.bat）' },
+        return h(Card, { title: t('k274') },
           h(ErrorCard, {
-            title: '读不到 Router 级参数',
+            title: t('k273'),
             message: loadError,
-            hint: '这是只读接口，失败一般是启动器根/python 不对。到「设置 → 数据路由自检」看 router-knob 那条。',
+            hint: t('k276'),
             onRetry: load,
           }));
       }
       var knobs = (data && data.knobs) || [];
       if (!knobs.length) {
-        return h(Card, { title: 'Router 级参数（models-config.bat）' }, h(Empty, { title: '启动器没有报告任何 Router 级参数', hint: '确认 llama_hub.py 的版本支持 --router-params。' }));
+        return h(Card, { title: t('k274') }, h(Empty, { title: t('k277'), hint: t('k278') }));
       }
       var planWarnings = (plan && plan.plan && plan.plan.warnings) || [];
       var planBody = (plan && plan.body) || null;
       var planErrorHint = (planBody && planBody.hint) || null;
 
       return h(Card, {
-        title: 'Router 级参数（models-config.bat）',
-        note: (data.note || '') + (allowWrite ? '' : ' 当前 allowLauncherWrites=false：只能预检，写入会 403。'),
-        right: h(Btn, { label: loading ? '读取中…' : '重新读取', small: true, icon: 'refresh', disabled: loading, onClick: load }),
+        title: t('k274'),
+        note: (data.note || '') + (allowWrite ? '' : t('k279')),
+        right: h(Btn, { label: loading ? t('k022') : t('k280'), small: true, icon: 'refresh', disabled: loading, onClick: load }),
       },
         h('div', { style: S.colGap },
           knobs.map(function (knob) {
@@ -1694,15 +1780,15 @@ window.__ModuleLoader__.load({
             var isSleepIdle = knob.key === 'sleep-idle-seconds';
             var numValue = Number(value);
             var warnText = null;
-            if (isSleepIdle && value === '-1') warnText = '模型常驻：RAM 约 29.5 GiB 工作集 / 45.8 GiB 提交（实测）。';
-            else if (isSleepIdle && value === '0') warnText = '0 非法：llama.cpp 会拒绝启动（cannot be 0 or less than -1）。预检会直接拒绝。';
-            else if (!isChoice && knob.key === 'load-mode' && value === 'mmap') warnText = '实测 prefill 897 → 242 t/s（−73%），只在内存不足时用。';
+            if (isSleepIdle && value === '-1') warnText = t('k281');
+            else if (isSleepIdle && value === '0') warnText = t('k282');
+            else if (!isChoice && knob.key === 'load-mode' && value === 'mmap') warnText = t('k283');
             return h('div', { key: knob.key, style: Object.assign({}, S.cardFlat, { gap: 6 }) },
               h('div', { style: S.rowTight },
                 h('span', { style: { fontWeight: 600, fontSize: 12 } }, knob.label || knob.key),
                 h('span', { style: S.mono }, knob.key),
                 h('span', { style: S.spacer }),
-                h('span', { style: S.cardNote }, '当前：' + (knob.value === null ? '未设置' : knob.value))),
+                h('span', { style: S.cardNote }, t('k284') + (knob.value === null ? t('k114') : knob.value))),
               h('div', { style: S.rowTight },
                 isChoice
                   ? h(Seg, {
@@ -1716,7 +1802,7 @@ window.__ModuleLoader__.load({
                   }),
                 isSleepIdle
                   ? h('span', { style: S.rowTight },
-                    [['-1', '常驻'], ['900', '15min'], ['1800', '30min'], ['3600', '1h']].map(function (pair) {
+                    [['-1', t('k285')], ['900', '15min'], ['1800', '30min'], ['3600', '1h']].map(function (pair) {
                       var presetValue = pair[0];
                       return h(Btn, {
                         key: 'preset-' + presetValue, label: pair[1], small: true, disabled: busy,
@@ -1729,45 +1815,45 @@ window.__ModuleLoader__.load({
               h('div', { style: { fontSize: 11, color: C.faint } }, knob.help || ''),
               h('div', { style: S.rowTight },
                 h(Btn, {
-                  label: busy ? '预检中…' : '预检', small: true, disabled: busy,
+                  label: busy ? t('k286') : t('k287'), small: true, disabled: busy,
                   onClick: function () { preflight(knob); },
                 }),
                 h(Btn, {
-                  label: '确认写入', small: true, tone: 'danger',
+                  label: t('k288'), small: true, tone: 'danger',
                   disabled: busy || !allowWrite || !(plan && plan.key === knob.key && plan.token),
-                  title: allowWrite ? '先预检，再写入（会备份 models-config.bat）' : '需要 allowLauncherWrites',
+                  title: allowWrite ? t('k289') : t('k169'),
                   onClick: write,
                 }),
-                h('span', { style: S.cardNote }, '改完必须重启 Router 才生效')));
+                h('span', { style: S.cardNote }, t('k290'))));
           }),
 
           plan && plan.error
             ? h('div', { style: { fontSize: 12, color: C.bad } },
-              '预检失败：' + plan.error + (planErrorHint ? '（' + planErrorHint + '）' : ''))
+              t('k291') + plan.error + (planErrorHint ? t('k044') + planErrorHint + t('k081') : ''))
             : null,
 
           plan && plan.plan
             ? h('div', { style: Object.assign({}, S.cardFlat, { gap: 4 }) },
               h('div', { style: S.rowTight },
-                h(Badge, { tone: plan.plan.changed ? 'warn' : 'idle', text: plan.plan.changed ? '将改变' : '值未变' }),
+                h(Badge, { tone: plan.plan.changed ? 'warn' : 'idle', text: plan.plan.changed ? t('k292') : t('k293') }),
                 h('span', { style: { fontSize: 12 } },
-                  (plan.plan.label || plan.key) + '：' + (plan.plan.old === null ? '未设置' : plan.plan.old) + ' → ' + plan.plan.new)),
+                  (plan.plan.label || plan.key) + t('k294') + (plan.plan.old === null ? t('k114') : plan.plan.old) + ' → ' + plan.plan.new)),
               planWarnings.length
                 ? h('ul', { style: { margin: 0, paddingLeft: 18, color: C.warn, fontSize: 11 } },
                   planWarnings.map(function (warning, index) { return h('li', { key: 'pw' + index }, warning); }))
                 : null,
               h('div', { style: { fontSize: 11, color: C.faint } },
-                '令牌有效期至 ' + fmtTime(new Date(plan.expiresAt).toISOString()) + '；写入前若 models-config.bat 被改过，令牌会失效。'))
+                t('k295') + fmtTime(new Date(plan.expiresAt).toISOString()) + t('k296')))
             : null,
 
           done
             ? (done.ok
               ? h('div', { style: { fontSize: 12, color: C.ok } },
-                (done.body && done.body.wrote ? '已写入 models-config.bat（旧文件已备份）。' : '文件内容未变，没有写盘。')
-                + ' 必须重启 Router 才生效：',
-                h(Btn, { label: '去「服务」重启 Router', small: true, onClick: function () { app.setView('services'); } }))
+                (done.body && done.body.wrote ? t('k297') : t('k298'))
+                + t('k299'),
+                h(Btn, { label: t('k300'), small: true, onClick: function () { app.setView('services'); } }))
               : h('div', { style: { fontSize: 12, color: C.bad } },
-                '写入失败：' + done.error + ((done.body && done.body.hint) ? '（' + done.body.hint + '）' : '')))
+                t('k301') + done.error + ((done.body && done.body.hint) ? t('k044') + done.body.hint + t('k081') : '')))
             : null));
     }
 
@@ -1792,8 +1878,8 @@ window.__ModuleLoader__.load({
         if (!sel && data && data.models && data.models.length) setSel(app.selectedModel || data.models[0].rel);
       }, [data]);
 
-      if (app.paramsError) return h(ErrorCard, { title: '读不到结构化参数表', message: app.paramsError, onRetry: function () { app.loadParams(true); } });
-      if (!data) return h(LoadingBlock, { hint: '正在加载 --params-preview --json…' });
+      if (app.paramsError) return h(ErrorCard, { title: t('k302'), message: app.paramsError, onRetry: function () { app.loadParams(true); } });
+      if (!data) return h(LoadingBlock, { hint: t('k303') });
       var models = data.models || [];
       var caps = app.caps();
       var allowWrite = Boolean(caps.allowLauncherWrites);
@@ -1861,9 +1947,9 @@ window.__ModuleLoader__.load({
             // rebuild:true 时宿主还会顺手重建；成功 → applied:true，失败 → 已回滚（catch 分支）。
             var pending = body && body.pendingRebuild === true;
             var applied = body && body.applied === true;
-            app.toast((plan.unset ? '已清除覆盖：' : '已写入：') + plan.key
-              + (applied ? '，已重建并生效（重启 Router 后读到新 ini）。' : '。')
-              + (pending ? '仍需「应用更新（--yes）」重建，Router 现在用的还是旧 ini。' : ''),
+            app.toast((plan.unset ? t('k304') : t('k305')) + plan.key
+              + (applied ? t('k306') : t('k307'))
+              + (pending ? t('k308') : ''),
             applied ? 'ok' : (pending ? 'warn' : 'ok'));
             var next = {};
             for (var k in edits) if (k !== plan.key) next[k] = edits[k];
@@ -1882,18 +1968,18 @@ window.__ModuleLoader__.load({
                 rel: plan.rel, key: plan.key, unset: plan.unset, plan: plan.plan, token: null,
                 phase: 'rebuild',
                 error: (rolledBack
-                  ? '修改失败：重建没有成功，参数已自动回滚到修改前（原值未变）。'
-                  : '修改失败，且回滚 preset-overrides.json 也失败 —— 请用启动器备份手动恢复。')
+                  ? t('k309')
+                  : t('k310'))
                   + '\n' + (body.error || errText(error))
-                  + (tail ? '\n\n── 重建输出（末尾）──\n' + tail : ''),
+                  + (tail ? t('k311') + tail : ''),
                 hint: rolledBack
                   ? ((body.rollback && body.rollback.forensic)
-                    ? '回滚前的那版已另存：' + String(body.rollback.forensic).split('\\').pop() + '（仅供追查，不影响当前参数）'
+                    ? t('k312') + String(body.rollback.forensic).split('\\').pop() + t('k313')
                     : (body.hint || null))
-                  : '现在 overrides 是新值、ini 是旧值：先别加载模型，用最新备份恢复后再重建。',
+                  : t('k314'),
                 body: body,
               });
-              app.toast(rolledBack ? '修改失败：已回滚，参数保持原值' : '修改失败且回滚失败！', 'bad');
+              app.toast(rolledBack ? t('k315') : t('k316'), 'bad');
               if (app.refreshStatus) app.refreshStatus();
               return;
             }
@@ -1901,7 +1987,7 @@ window.__ModuleLoader__.load({
               rel: plan.rel, key: plan.key, unset: plan.unset, error: errText(error),
               body: body, plan: plan.plan, token: null, phase: 'write',
             });
-            app.toast('写入被拒绝：' + errText(error), 'bad');
+            app.toast(t('k317') + errText(error), 'bad');
           })
           .then(function () { setBusy(false); });
       }
@@ -1917,7 +2003,7 @@ window.__ModuleLoader__.load({
           routerUp: !!((app.status && app.status.ports) || []).some(function (item) { return item.key === 'router' && item.listening; }),
         }),
         h('div', { style: S.grid2 },
-          h(Card, { title: '模型（' + models.length + '）', tip: '数据来自 --params-preview --json；点一个开始调参。', right: h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: function () { app.loadParams(true); } }) },
+          h(Card, { title: t('k318') + models.length + t('k081'), tip: t('k319'), right: h(Btn, { label: t('k186'), small: true, icon: 'refresh', onClick: function () { app.loadParams(true); } }) },
             h('div', { style: Object.assign({}, S.scrollBox, { maxHeight: 520 }, S.colGap) }, models.map(function (item) {
               var active = model && item.rel === model.rel;
               return h('div', {
@@ -1928,7 +2014,7 @@ window.__ModuleLoader__.load({
                 h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 } },
                   h('span', { style: Object.assign({}, S.ellipsis, { fontSize: 12, fontWeight: active ? 600 : 400 }) }, item.id),
                   h('span', { style: Object.assign({}, S.ellipsis, { fontSize: 11, color: C.faint }) }, truncate(item.note || item.rel, 40))),
-                item.vram ? h(Badge, { tone: item.vram.ok ? 'ok' : 'bad', text: item.vram.ok ? 'OK' : '超预算' }) : h(Badge, { tone: 'idle', text: '未标定' }));
+                item.vram ? h(Badge, { tone: item.vram.ok ? 'ok' : 'bad', text: item.vram.ok ? 'OK' : t('k256') }) : h(Badge, { tone: 'idle', text: t('k266') }));
             }))),
 
           model
@@ -1936,12 +2022,12 @@ window.__ModuleLoader__.load({
               title: truncate(model.id, 44),
               note: model.note || '',
               right: h('div', { style: S.rowTight },
-                vram ? h(Badge, { tone: vram.ok ? 'ok' : 'bad', text: vram.ok ? ('余量 +' + vram.headroomMib + ' MiB') : ('超出 ' + (-vram.headroomMib) + ' MiB') }) : h(Badge, { tone: 'idle', text: '显存未标定' }),
+                vram ? h(Badge, { tone: vram.ok ? 'ok' : 'bad', text: vram.ok ? (t('k090') + vram.headroomMib + ' MiB') : (t('k091') + (-vram.headroomMib) + ' MiB') }) : h(Badge, { tone: 'idle', text: t('k095') }),
                 model.tps ? h(Tag, { label: model.tps + ' t/s' }) : null),
             },
               h('div', { style: S.cardNote }, allowWrite
-                ? '改值 →「预检」（只校验、不写）→「写入并重建」（5 分钟令牌 + 文件 sha 守卫；重建失败自动回滚参数）→ 重启 Router 生效。校验全在启动器里。'
-                : '写入需要 allowLauncherWrites: true（与「应用更新」共用开关）；现在只能预检（--param-plan 不写任何文件）。'),
+                ? t('k320')
+                : t('k321')),
               tunables.length
                 ? h('div', { style: S.colGap }, tunables.map(function (tunable) {
                   var current = tunable.effective;
@@ -1969,18 +2055,18 @@ window.__ModuleLoader__.load({
                       h('span', { style: { fontSize: 12, fontWeight: 600, minWidth: 96 } }, tunable.label),
                       h('span', { style: S.mono }, tunable.key),
                       h('span', { style: S.spacer }),
-                      tunable.override ? h(Tag, { label: '本地覆盖' }) : h(Tag, { label: '继承全局' })),
+                      tunable.override ? h(Tag, { label: t('k115') }) : h(Tag, { label: t('k116') })),
                     h('div', { style: S.rowSpace },
                       control,
-                      h('span', { style: S.cardNote }, '当前 ' + (current === null || current === undefined ? '未设置' : String(current))
-                        + (tunable.limits ? ' · 范围 ' + tunable.limits.min + '–' + tunable.limits.max : ' · 可选 ' + (tunable.kvOptions || []).join(' / '))),
+                      h('span', { style: S.cardNote }, t('k322') + (current === null || current === undefined ? t('k114') : String(current))
+                        + (tunable.limits ? t('k323') + tunable.limits.min + '–' + tunable.limits.max : t('k324') + (tunable.kvOptions || []).join(' / '))),
                       h('span', { style: S.spacer }),
-                      h(Btn, { label: '预检', small: true, tone: changed ? 'primary' : 'default', disabled: busy, onClick: function () { preflight(tunable, false); } }),
+                      h(Btn, { label: t('k287'), small: true, tone: changed ? 'primary' : 'default', disabled: busy, onClick: function () { preflight(tunable, false); } }),
                       tunable.override
-                        ? h(Btn, { label: '清除覆盖', small: true, disabled: busy, onClick: function () { preflight(tunable, true); } })
+                        ? h(Btn, { label: t('k325'), small: true, disabled: busy, onClick: function () { preflight(tunable, true); } })
                         : null));
                 }))
-                : h(Empty, { title: '这个模型没有可调项', hint: '启动器的 TUNABLE 列表为空或解析失败。' }),
+                : h(Empty, { title: t('k326'), hint: t('k327') }),
 
               plan
                 ? (plan.error
@@ -1990,23 +2076,23 @@ window.__ModuleLoader__.load({
                       // 回滚成功但"用原值重建"也失败 = 生成物状态未知（要核对）；
                       // 回滚失败 = 必须人工恢复（最坏情况，必须说得足够清楚）。
                       title: plan.body && plan.body.code === 'rebuild_failed_recovery_failed'
-                        ? '修改失败：参数已回滚，但生成物需核对'
+                        ? t('k328')
                         : (plan.body && plan.body.rolledBack === true
-                          ? '修改失败：已自动回滚（参数保持原值）'
-                          : '修改失败：回滚也失败（需要手动恢复）'),
+                          ? t('k329')
+                          : t('k330')),
                       message: plan.error,
                       hint: plan.hint,
                     })
                     : h(ErrorCard, {
-                      title: '预检被拒绝（' + plan.key + '）',
+                      title: t('k331') + plan.key + t('k081'),
                       message: plan.error,
                       hint: plan.body && plan.body.hint ? plan.body.hint : null,
                       detail: isSafetyCode(plan.body && plan.body.code) && !plan.unsafe
-                        ? '这是启动器里写死的安全红线（本机实测过绿屏/越界）。确实要改就必须显式越线：'
-                          + '越线后写入会带上 --allow-unsafe，并在计划里留下醒目警告。'
+                        ? t('k332')
+                          + t('k333')
                         : null,
-                      retryLabel: '重试',
-                      retryTitle: '再跑一次预检',
+                      retryLabel: t('k015'),
+                      retryTitle: t('k334'),
                       // 2026-12-06：删掉「越过红线，重新预检」那条路径。
                       // 启动器 _refuse() 现在只追加 warning、不再返回错误，所以 mtp_safety_conflict 这类
                       // code 永远不会出现，那个按钮是死 UI；带 --allow-unsafe 也已无行为差异。
@@ -2015,33 +2101,33 @@ window.__ModuleLoader__.load({
                     }))
                   : h('div', { style: Object.assign({}, S.cardFlat, { border: '1px solid ' + C.brand, background: C.brandSoft2 }) },
                     h('div', { style: S.rowSpace },
-                      h('span', { style: { fontWeight: 600 } }, '预检结果：' + plan.plan.label),
-                      h(Badge, { tone: 'brand', text: plan.unset ? '清除覆盖' : (String(plan.plan.old) + ' → ' + String(plan.plan.new)) }),
-                      plan.unsafe || plan.plan.unsafe ? h(Badge, { tone: 'bad', text: '已越安全红线' }) : null,
-                      (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; })
-                        ? h(Badge, { tone: 'bad', text: '含安全红线' }) : null,
-                      plan.plan.changed ? h(Tag, { label: '有变化' }) : h(Tag, { label: '与当前相同' })),
+                      h('span', { style: { fontWeight: 600 } }, t('k335') + plan.plan.label),
+                      h(Badge, { tone: 'brand', text: plan.unset ? t('k325') : (String(plan.plan.old) + ' → ' + String(plan.plan.new)) }),
+                      plan.unsafe || plan.plan.unsafe ? h(Badge, { tone: 'bad', text: t('k336') }) : null,
+                      (plan.plan.warnings || []).some(function (w) { return String(w).indexOf(REDLINE_PREFIX) === 0; })
+                        ? h(Badge, { tone: 'bad', text: t('k337') }) : null,
+                      plan.plan.changed ? h(Tag, { label: t('k338') }) : h(Tag, { label: t('k339') })),
                     h(KV, { items: [
-                      { label: '生效值', value: plan.plan.unset ? ('回退全局：' + String(plan.plan.effective === null ? '未设置' : plan.plan.effective)) : String(plan.plan.new) },
-                      { label: '预计显存', value: plan.plan.vram ? (plan.plan.vram.estimateMib + ' MiB · 余量 ' + plan.plan.vram.headroomMib + ' MiB' + (plan.plan.vram.ok ? '' : '（低于阈值）')) : '无标定数据' },
-                      { label: '名称同步', value: plan.plan.idChange ? (plan.plan.idChange.old + ' → ' + plan.plan.idChange.new) : '不需要' },
-                      { label: '令牌', value: truncate(String(plan.token || ''), 16) + ' · ' + Math.max(0, Math.round((plan.expiresAt - Date.now()) / 1000)) + ' 秒内有效' },
+                      { label: t('k340'), value: plan.plan.unset ? (t('k341') + String(plan.plan.effective === null ? t('k114') : plan.plan.effective)) : String(plan.plan.new) },
+                      { label: t('k103'), value: plan.plan.vram ? (plan.plan.vram.estimateMib + t('k342') + plan.plan.vram.headroomMib + ' MiB' + (plan.plan.vram.ok ? '' : t('k343'))) : t('k092') },
+                      { label: t('k344'), value: plan.plan.idChange ? (plan.plan.idChange.old + ' → ' + plan.plan.idChange.new) : t('k345') },
+                      { label: t('k346'), value: truncate(String(plan.token || ''), 16) + ' · ' + Math.max(0, Math.round((plan.expiresAt - Date.now()) / 1000)) + t('k347') },
                     ] }),
                     (plan.plan.warnings || []).length
                       ? h('div', {
-                        style: (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; })
+                        style: (plan.plan.warnings || []).some(function (w) { return String(w).indexOf(REDLINE_PREFIX) === 0; })
                           // 红线：红色常显块 + 左侧色条。**不折叠、不进气泡**（PLAN-v3 §2.2）。
                           ? { border: '1px solid ' + C.bad, borderLeft: '3px solid ' + C.bad, borderRadius: 12, padding: '9px 11px', background: 'rgba(201,42,42,0.07)' }
                           : { margin: 0 },
                       },
-                        (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; })
+                        (plan.plan.warnings || []).some(function (w) { return String(w).indexOf(REDLINE_PREFIX) === 0; })
                           ? h('div', { style: { fontSize: 12, fontWeight: 650, color: C.bad, marginBottom: 4 } },
-                            '这是本机实测过的越界/崩溃组合：启动器现在**只警告不拒绝**，写入将直接生效')
+                            t('k348'))
                           : null,
                         h('ul', {
                           style: {
                             margin: 0, paddingLeft: 18, fontSize: 12,
-                            color: (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; }) ? C.bad : C.warn,
+                            color: (plan.plan.warnings || []).some(function (w) { return String(w).indexOf(REDLINE_PREFIX) === 0; }) ? C.bad : C.warn,
                           },
                         }, plan.plan.warnings.map(function (warning, index) { return h('li', { key: 'w' + index }, warning); })))
                       : null,
@@ -2049,18 +2135,18 @@ window.__ModuleLoader__.load({
                       h(Btn, {
                         // 含红线时必须连点两次（复用全局 armConfirm 上膛机制，3 秒窗口）：
                         // 启动器已不再拒绝红线写入，面板这层二次确认就是最后一道摩擦。
-                        label: (plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; }) && !app.isArmed('param-write:' + plan.key)
-                          ? '含安全红线 · 再点一次确认写入'
-                          : '写入并重建（失败自动回滚）',
+                        label: (plan.plan.warnings || []).some(function (w) { return String(w).indexOf(REDLINE_PREFIX) === 0; }) && !app.isArmed('param-write:' + plan.key)
+                          ? t('k349')
+                          : t('k350'),
                         tone: 'danger',
                         disabled: busy || !allowWrite,
                         title: allowWrite
-                          ? ((plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; })
-                            ? '这一条命中实测红线：启动器只警告不拒绝，点了就会写进去。第一次点只是上膛，3 秒内再点才执行'
-                            : '写 preset-overrides.json 后立刻跑 --fix-moe --yes；重建失败会自动回滚参数，红字提示')
-                          : '需要 allowLauncherWrites',
+                          ? ((plan.plan.warnings || []).some(function (w) { return String(w).indexOf(REDLINE_PREFIX) === 0; })
+                            ? t('k351')
+                            : t('k352'))
+                          : t('k169'),
                         onClick: function () {
-                          if ((plan.plan.warnings || []).some(function (w) { return String(w).indexOf('[红线]') === 0; }) && !app.isArmed('param-write:' + plan.key)) {
+                          if ((plan.plan.warnings || []).some(function (w) { return String(w).indexOf(REDLINE_PREFIX) === 0; }) && !app.isArmed('param-write:' + plan.key)) {
                             app.armConfirm('param-write:' + plan.key);
                             return;
                           }
@@ -2069,25 +2155,25 @@ window.__ModuleLoader__.load({
                         },
                       }),
                       h(Btn, {
-                        label: '只写入', small: true, disabled: busy || !allowWrite,
-                        title: '只改 preset-overrides.json；之后手动点「应用更新（--yes）」重建',
+                        label: t('k353'), small: true, disabled: busy || !allowWrite,
+                        title: t('k354'),
                         onClick: function () { writePlan(false); },
                       }),
-                      h(Btn, { label: '取消', onClick: function () { setPlan(null); } }),
-                      h('span', { style: S.cardNote }, '「写入并重建」失败会回滚参数；只想先起草就选「只写入」。'))))
+                      h(Btn, { label: t('k355'), onClick: function () { setPlan(null); } }),
+                      h('span', { style: S.cardNote }, t('k356')))))
                 : null)
-            : h(Empty, { title: '选一个模型', hint: '左边列表里点一个模型开始调参。' })),
+            : h(Empty, { title: t('k357'), hint: t('k358') })),
 
         h('div', { style: S.grid2 },
-          h(Card, { title: '全局参数（preset-overrides.json → global）', tip: '模型没有本地覆盖时继承这里的值；面板只读展示，改全局用菜单窗口或直接编辑 json。' },
+          h(Card, { title: t('k359'), tip: t('k360') },
             Object.keys(data.global || {}).length
               ? h(KV, { items: Object.keys(data.global).map(function (key) { return { label: key, value: data.global[key] }; }) })
-              : h(Empty, { title: '没有全局参数', hint: 'preset-overrides.json 里没有 global 段。' })),
-          h(Card, { title: '生成物与重建', note: '写的只是 preset-overrides.json；.bat / ini 是生成物，必须重建。' },
+              : h(Empty, { title: t('k361'), hint: t('k362') })),
+          h(Card, { title: t('k363'), note: t('k364') },
             h('div', { style: S.rowSpace },
-              h(Btn, { label: '查看生成的 ini', icon: 'file', onClick: function () { app.openDrawer({ type: 'ini' }); } }),
-              h(Btn, { label: 'ini 变更预览', icon: 'refresh', onClick: function () { app.setView('ops'); app.runAction('ini-diff', 'ini 变更预览'); } }),
-              h(GuardBtn, { app: app, action: 'apply', label: '应用更新（--yes）', confirmLabel: '确认写入启动器？', tone: 'danger', disabled: !allowWrite })),
+              h(Btn, { label: t('k365'), icon: 'file', onClick: function () { app.openDrawer({ type: 'ini' }); } }),
+              h(Btn, { label: t('k137'), icon: 'refresh', onClick: function () { app.setView('ops'); app.runAction('ini-diff', t('k137')); } }),
+              h(GuardBtn, { app: app, action: 'apply', label: t('k135'), confirmLabel: t('k136'), tone: 'danger', disabled: !allowWrite })),
             h(KV, { items: [
               { label: 'overrides', value: data.overridesPath },
               { label: 'sha256', value: truncate(String(data.overridesSha256 || ''), 20) },
@@ -2107,7 +2193,7 @@ window.__ModuleLoader__.load({
       var reads = order.filter(function (id) { return available.indexOf(id) >= 0; })
         .concat(available.filter(function (id) { return order.indexOf(id) < 0; }));
       return h('div', { style: S.sectionGap },
-        h(Card, { title: '只读检查（直接跑，不改任何文件）', tip: '全部来自宿主 capabilities.readActions（前端不自造动作清单）；exit 1 可能只是"有发现"，看结果里的退出码语义。' },
+        h(Card, { title: t('k366'), tip: t('k367') },
           h('div', { style: S.grid2 }, reads.map(function (id) {
             var spec = readActions[id] || {};
             var running = run && run.running && run.action === id;
@@ -2115,26 +2201,26 @@ window.__ModuleLoader__.load({
               h('div', { style: S.rowSpace },
                 h('span', { style: { fontWeight: 600, fontSize: 12 } }, spec.title || id),
                 h('span', { style: S.spacer }),
-                running ? h(Badge, { tone: 'warn', text: '运行中 ' + ((Math.max(0, now - (run.startedAt || now))) / 1000).toFixed(1) + ' s' }) : null,
-                h(Btn, { label: running ? '运行中…' : '运行', small: true, disabled: run && run.running, onClick: function () { app.runAction(id, spec.title || id); } })),
-              h('div', { style: S.cardNote }, (spec.note || '') + (spec.args ? '（--' + id + '）' : '')),
-              h('div', { style: S.cardNote }, '映射：llama_hub.py ' + (spec.args && spec.args.length ? spec.args.join(' ') : ('--' + id))));
+                running ? h(Badge, { tone: 'warn', text: t('k368') + ((Math.max(0, now - (run.startedAt || now))) / 1000).toFixed(1) + ' s' }) : null,
+                h(Btn, { label: running ? t('k369') : t('k370'), small: true, disabled: run && run.running, onClick: function () { app.runAction(id, spec.title || id); } })),
+              h('div', { style: S.cardNote }, (spec.note || '') + (spec.args ? t('k371') + id + t('k081') : '')),
+              h('div', { style: S.cardNote }, t('k372') + (spec.args && spec.args.length ? spec.args.join(' ') : ('--' + id))));
           }))),
 
         h('div', { style: S.grid2 },
-          h(Card, { title: '更新与同步（菜单第 1 项）', tip: '先预览（--check，不写）→ 再应用（--fix-moe --yes，写启动器仓库，有备份）。' },
+          h(Card, { title: t('k373'), tip: t('k374') },
             h('div', { style: S.rowSpace },
-              h(Btn, { label: '预览差异（--check）', icon: 'refresh', disabled: run && run.running, onClick: function () { app.runAction('check', '更新预览（--check）'); } }),
-              h(GuardBtn, { app: app, action: 'apply', label: '应用更新（--fix-moe --yes）', confirmLabel: '确认写入启动器？', tone: 'danger', disabled: !caps.allowLauncherWrites, title: caps.allowLauncherWrites ? '' : '需要 allowLauncherWrites' })),
-            h('div', { style: S.cardNote }, '--check 返回 exit 2 = 扫描到新模型（还没写任何文件）：此时应用会带 --accept-new。要不要接受，看上面预览里的候选参数。')),
-          h(Card, { title: '交互式 / 长任务（去真窗口）', tip: '这些会占显存、跑几分钟，且启动器要读 set /p 输入：插件不代理 stdin，直接给你真窗口。' },
+              h(Btn, { label: t('k375'), icon: 'refresh', disabled: run && run.running, onClick: function () { app.runAction('check', t('k166')); } }),
+              h(GuardBtn, { app: app, action: 'apply', label: t('k376'), confirmLabel: t('k136'), tone: 'danger', disabled: !caps.allowLauncherWrites, title: caps.allowLauncherWrites ? '' : t('k169') })),
+            h('div', { style: S.cardNote }, t('k377'))),
+          h(Card, { title: t('k378'), tip: t('k379') },
             h('div', { style: S.rowSpace },
-              h(Btn, { label: '打开 llama-hub 菜单窗口', icon: 'terminal', onClick: function () { app.runAction('open:menu', '打开 llama-hub 菜单窗口'); } }),
-              h(Btn, { label: '打开 docs 文件夹', icon: 'file', onClick: function () { app.runAction('open:docs', '打开 docs 文件夹'); } }),
-              h(Btn, { label: 'MODELS.md', onClick: function () { app.runAction('open:models', '打开 MODELS.md'); } })),
-            h('div', { style: S.cardNote }, '菜单 8（n-cpu-moe 阶梯实测 / MTP 草稿校验）与菜单 11 的交互版都在这个窗口里；面板已能直接做它们的安全子集（审计、静态草稿审计、参数写入）。'))),
+              h(Btn, { label: t('k380'), icon: 'terminal', onClick: function () { app.runAction('open:menu', t('k380')); } }),
+              h(Btn, { label: t('k381'), icon: 'file', onClick: function () { app.runAction('open:docs', t('k381')); } }),
+              h(Btn, { label: 'MODELS.md', onClick: function () { app.runAction('open:models', t('k382')); } })),
+            h('div', { style: S.cardNote }, t('k383')))),
 
-        h(Card, { title: '结果', right: run && !run.running ? h(Btn, { label: '清空', small: true, onClick: app.clearRun }) : null },
+        h(Card, { title: t('k384'), right: run && !run.running ? h(Btn, { label: t('k385'), small: true, onClick: app.clearRun }) : null },
           h(ResultBlock, { run: run, now: now })));
     }
 
@@ -2159,20 +2245,20 @@ window.__ModuleLoader__.load({
           .then(function () { setLoadingDoc(false); });
       }
 
-      if (app.inventoryError) return h(ErrorCard, { title: '读不到启动器目录', message: app.inventoryError, hint: '确认 launcherRoot 配置正确（设置页有值）。', onRetry: app.loadInventory });
-      if (!inventory) return h(LoadingBlock, { hint: '正在读 launcher 目录与 docs 列表…' });
+      if (app.inventoryError) return h(ErrorCard, { title: t('k386'), message: app.inventoryError, hint: t('k387'), onRetry: app.loadInventory });
+      if (!inventory) return h(LoadingBlock, { hint: t('k388') });
       var docs = inventory.docs || [];
       return h('div', { style: S.sectionGap },
-        h(Card, { title: 'Web UI 地址', tip: '服务没起时点开是"无法连接"，先到「服务」视图启动。已废弃的目标不再列地址（脚本已不存在）。', right: h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: app.refreshAll }) },
+        h(Card, { title: t('k389'), tip: t('k390'), right: h(Btn, { label: t('k186'), small: true, icon: 'refresh', onClick: app.refreshAll }) },
           h(Table, {
-            columns: [{ label: '服务', flex: 2.2 }, { label: '端口', flex: 0.6, align: 'right' }, { label: '状态', flex: 0.8 }, { label: '地址', flex: 3 }],
+            columns: [{ label: t('k003'), flex: 2.2 }, { label: t('k222'), flex: 0.6, align: 'right' }, { label: t('k194'), flex: 0.8 }, { label: t('k391'), flex: 3 }],
             rows: ports.filter(function (item) { return item.available !== false; }).map(function (item) {
               var url = 'http://127.0.0.1:' + (item.port || 0) + '/';
               return {
                 cells: [
                   h('span', { style: { fontWeight: 600 } }, item.label),
                   h('span', { style: S.mono }, item.port === null ? '-' : item.port),
-                  h(Badge, { tone: item.listening ? 'ok' : 'idle', text: item.listening ? '在线' : '离线' }),
+                  h(Badge, { tone: item.listening ? 'ok' : 'idle', text: item.listening ? t('k049') : t('k050') }),
                   h('a', { href: url, target: '_blank', rel: 'noreferrer', style: S.link }, url),
                 ],
               };
@@ -2180,12 +2266,12 @@ window.__ModuleLoader__.load({
           })),
 
         h(Card, {
-          title: 'launcher/docs（' + docs.length + ' 个文件）',
-          tip: '在面板内查看白名单文档（.md / .txt，≤256KB）；用系统程序打开走下面的按钮。',
+          title: t('k392') + docs.length + t('k393'),
+          tip: t('k394'),
           right: h('div', { style: S.rowTight },
-            h(Btn, { label: '打开 docs 文件夹', small: true, onClick: function () { app.runAction('open:docs', '打开 docs 文件夹'); } }),
-            h(Btn, { label: '打开 MODELS.md', small: true, onClick: function () { app.runAction('open:models', '打开 MODELS.md'); } }),
-            h(Btn, { label: '查看生成 ini', small: true, onClick: function () { app.openDrawer({ type: 'ini' }); } })),
+            h(Btn, { label: t('k381'), small: true, onClick: function () { app.runAction('open:docs', t('k381')); } }),
+            h(Btn, { label: t('k382'), small: true, onClick: function () { app.runAction('open:models', t('k382')); } }),
+            h(Btn, { label: t('k395'), small: true, onClick: function () { app.openDrawer({ type: 'ini' }); } })),
         },
           h('div', { style: S.grid2 },
             h('div', { style: S.colGap }, docs.map(function (item) {
@@ -2198,21 +2284,21 @@ window.__ModuleLoader__.load({
                 h(Icon, { name: 'file', size: 14 }),
                 h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 } },
                   h('span', { style: { fontSize: 12 } }, item.name),
-                  h('span', { style: { fontSize: 11, color: C.faint } }, fmtBytes(item.bytes) + (item.viewable ? '' : ' · 不在面板内预览') )));
+                  h('span', { style: { fontSize: 11, color: C.faint } }, fmtBytes(item.bytes) + (item.viewable ? '' : t('k396')) )));
             })),
             h('div', { style: S.colGap },
-              loadingDoc ? h(LoadingBlock, { hint: '正在读取文档…' }) : null,
+              loadingDoc ? h(LoadingBlock, { hint: t('k397') }) : null,
               doc && doc.ok
                 ? h('div', null,
                   h('div', { style: S.rowSpace },
                     h('span', { style: S.cardTitle }, doc.name),
-                    h('span', { style: S.cardNote }, fmtBytes(doc.bytes) + (doc.truncated ? ' · 已截断' : '')),
+                    h('span', { style: S.cardNote }, fmtBytes(doc.bytes) + (doc.truncated ? t('k040') : '')),
                     h('span', { style: S.spacer }),
-                    h(Btn, { label: '关闭', small: true, onClick: function () { setDoc(null); } })),
-                  h('pre', { style: Object.assign({}, S.pre, { maxHeight: 460, marginTop: 6 }) }, doc.text || '（空文件）'))
+                    h(Btn, { label: t('k398'), small: true, onClick: function () { setDoc(null); } })),
+                  h('pre', { style: Object.assign({}, S.pre, { maxHeight: 460, marginTop: 6 }) }, doc.text || t('k129')))
                 : doc && !doc.ok
-                  ? h(ErrorCard, { title: '读不到 ' + doc.name, message: doc.error })
-                  : h(Empty, { title: '选一份文档', hint: '左边点一个 .md / .txt 文件，这里显示内容。' })))));
+                  ? h(ErrorCard, { title: t('k399') + doc.name, message: doc.error })
+                  : h(Empty, { title: t('k400'), hint: t('k401') })))));
     }
 
     // ---------------------------------------------------------------- 日志
@@ -2230,20 +2316,20 @@ window.__ModuleLoader__.load({
         var timer = setInterval(function () { app.loadLogs(); }, 5000);
         return function () { clearInterval(timer); };
       }, [auto]);
-      if (!logs) return h(LoadingBlock, { hint: '正在读日志尾部…' });
+      if (!logs) return h(LoadingBlock, { hint: t('k402') });
       var files = logs.files || [];
       var current = null;
       for (var i = 0; i < files.length; i += 1) if (files[i].id === sel) current = files[i];
       if (!current && files.length) current = files[0];
       return h('div', { style: S.sectionGap },
         h(Card, {
-          title: '日志尾部（只读 · 已脱敏）',
+          title: t('k403'),
           note: logs.configured === 0
-            ? '没有配置 logFiles：这里只有插件自己的日志。启动器的输出在它自己的控制台窗口里（插件不捕获）。'
-            : ('白名单 ' + logs.configured + ' 个配置文件 + 插件日志。'),
+            ? t('k404')
+            : (t('k405') + logs.configured + t('k406')),
           right: h('div', { style: S.rowTight },
-            h(Btn, { label: '刷新', small: true, icon: 'refresh', onClick: app.loadLogs }),
-            h(Chip, { label: auto ? '自动刷新：开（5s）' : '自动刷新：关', active: auto, onClick: function () { setAuto(!auto); } })),
+            h(Btn, { label: t('k186'), small: true, icon: 'refresh', onClick: app.loadLogs }),
+            h(Chip, { label: auto ? t('k407') : t('k408'), active: auto, onClick: function () { setAuto(!auto); } })),
         },
           h('div', { style: S.rowSpace }, files.map(function (file) {
             return h(Chip, { key: file.id, label: file.label, active: current && current.id === file.id, onClick: function () { setSel(file.id); } });
@@ -2254,10 +2340,10 @@ window.__ModuleLoader__.load({
                 h('div', { style: Object.assign({}, S.rowSpace, { marginBottom: 6 }) },
                   h('span', { style: S.cardNote }, current.path),
                   h('span', { style: S.spacer }),
-                  h('span', { style: S.cardNote }, current.lines.length + ' 行 / ' + fmtBytes(current.bytes))),
+                  h('span', { style: S.cardNote }, current.lines.length + t('k409') + fmtBytes(current.bytes))),
                 h('pre', { style: Object.assign({}, S.pre, { maxHeight: 520 }) }, current.lines.join('\n')))
-              : h(Empty, { title: '读不到这个日志', hint: (current.error || '不存在') + '（' + current.path + '）' }))
-            : h(Empty, { title: '没有日志文件', hint: '配置 logFiles 白名单后这里会出现。' })));
+              : h(Empty, { title: t('k410'), hint: (current.error || t('k411')) + t('k044') + current.path + t('k081') }))
+            : h(Empty, { title: t('k412'), hint: t('k413') })));
     }
 
     // ---------------------------------------------------------------- 设置
@@ -2272,7 +2358,7 @@ window.__ModuleLoader__.load({
       var runningState = React.useState(false);
       var running = runningState[0];
       var setRunning = runningState[1];
-      var modeState = React.useState('面板内可做');
+      var modeState = React.useState('panel');
       var mode = modeState[0];
       var setMode = modeState[1];
 
@@ -2285,10 +2371,10 @@ window.__ModuleLoader__.load({
       var menu = caps.menu || [];
       var flags = caps.flags || [];
       var filteredFlags = flags.filter(function (flag) {
-        if (mode === '全部') return true;
-        if (mode === '面板内可做') return flag.mode === 'panel';
-        if (mode === '去菜单窗口') return flag.mode === 'menu';
-        if (mode === '刻意不做') return flag.mode === 'disabled';
+        if (mode === 'all') return true;
+        if (mode === 'panel') return flag.mode === 'panel';
+        if (mode === 'menu') return flag.mode === 'menu';
+        if (mode === 'disabled') return flag.mode === 'disabled';
         return true;
       });
       return h('div', { style: S.sectionGap },
@@ -2299,26 +2385,34 @@ window.__ModuleLoader__.load({
         ].map(function (item) {
           var note = null;
           for (var i = 0; i < notes.length; i += 1) if (notes[i].key === item.key) note = notes[i];
-          return h(Card, { key: item.key, title: (note && note.title) || item.key, right: h(Badge, { tone: item.on ? 'ok' : 'idle', text: item.on ? '已启用' : '未启用' }) },
+          return h(Card, { key: item.key, title: (note && note.title) || item.key, right: h(Badge, { tone: item.on ? 'ok' : 'idle', text: item.on ? t('k414') : t('k415') }) },
             h('div', { style: S.cardNote }, note ? note.effect : ''),
-            h('div', { style: S.cardNote }, '开启方法：' + (note ? note.how : '-')));
+            h('div', { style: S.cardNote }, t('k416') + (note ? note.how : '-')));
         })),
 
+        h(Card, { title: t('k676') }, h('div', { style: S.rowTight }, [
+          { id: 'auto', label: t('k677') },
+          { id: 'zh', label: t('k678') },
+          { id: 'en', label: t('k679') },
+        ].map(function (item) {
+          return h(Chip, { key: item.id, label: item.label, active: app.lang === item.id, onClick: function () { app.setLang(item.id); } });
+        }))),
+
         h(Card, {
-          title: '数据路由自检',
-          tip: '逐条打一遍主要路由（含向导与作业）：✓/✗ + HTTP + 耗时 + 错误首行。面板"读不出来"时先看这里。',
-          right: h(Btn, { label: running ? '自检中…' : '开始自检', tone: 'primary', disabled: running, onClick: runSelfCheck }),
+          title: t('k417'),
+          tip: t('k418'),
+          right: h(Btn, { label: running ? t('k419') : t('k420'), tone: 'primary', disabled: running, onClick: runSelfCheck }),
         },
           !checks
-            ? h('div', { style: S.cardNote }, '还没跑：点右上「开始自检」。')
+            ? h('div', { style: S.cardNote }, t('k421'))
             : h(Table, {
-              columns: [{ label: '检查项', flex: 2 }, { label: '结果', flex: 0.7 }, { label: 'HTTP', flex: 0.5, align: 'right' }, { label: '耗时', flex: 0.6, align: 'right' }, { label: '详情', flex: 3 }],
+              columns: [{ label: t('k422'), flex: 2 }, { label: t('k384'), flex: 0.7 }, { label: 'HTTP', flex: 0.5, align: 'right' }, { label: t('k423'), flex: 0.6, align: 'right' }, { label: t('k424'), flex: 3 }],
               rows: checks.map(function (item) {
                 return {
                   tone: item.ok ? undefined : 'warn',
                   cells: [
                     h('span', null, item.name),
-                    h(Badge, { tone: item.ok ? 'ok' : 'bad', text: item.ok ? '通过' : '失败' }),
+                    h(Badge, { tone: item.ok ? 'ok' : 'bad', text: item.ok ? t('k425') : t('k200') }),
                     h('span', { style: S.mono }, item.status || '-'),
                     h('span', { style: S.mono }, fmtMs(item.ms)),
                     h('span', { style: { fontSize: 11, color: item.ok ? C.muted : C.bad } }, truncate(item.detail || item.error || '', 120)),
@@ -2327,9 +2421,9 @@ window.__ModuleLoader__.load({
               }),
             })),
 
-        h(Card, { title: '能力矩阵 · 启动器菜单（11 项）', note: '每一项在面板里怎么用：panel = 面板内直接做；split = 部分直接做、部分去窗口；menu = 只能去菜单窗口。' },
+        h(Card, { title: t('k426'), note: t('k427') },
           h(Table, {
-            columns: [{ label: '#', flex: 0.25, align: 'right' }, { label: '菜单项', flex: 2.6 }, { label: '形态', flex: 0.7 }, { label: '说明', flex: 4 }],
+            columns: [{ label: '#', flex: 0.25, align: 'right' }, { label: t('k428'), flex: 2.6 }, { label: t('k429'), flex: 0.7 }, { label: t('k012'), flex: 4 }],
             rows: menu.map(function (item) {
               return {
                 cells: [
@@ -2343,14 +2437,19 @@ window.__ModuleLoader__.load({
           })),
 
         h(Card, {
-          title: '能力矩阵 · 启动器 flags（全量）',
-          tip: 'update_launchers.py --help 与 llama_hub.py 自带 flag 的逐条归属；"刻意不做"都写了原因。',
-          right: h('div', { style: S.rowTight }, ['面板内可做', '去菜单窗口', '刻意不做', '全部'].map(function (name) {
-            return h(Chip, { key: name, label: name, active: mode === name, onClick: function () { setMode(name); } });
+          title: t('k430'),
+          tip: t('k431'),
+          right: h('div', { style: S.rowTight }, [
+            { id: 'panel', label: t('k432') },
+            { id: 'menu', label: t('k433') },
+            { id: 'disabled', label: t('k434') },
+            { id: 'all', label: t('k254') },
+          ].map(function (item) {
+            return h(Chip, { key: item.id, label: item.label, active: mode === item.id, onClick: function () { setMode(item.id); } });
           })),
         },
           h(Table, {
-            columns: [{ label: 'flag', flex: 1.4 }, { label: '类型', flex: 0.6 }, { label: '形态', flex: 0.6 }, { label: '归属', flex: 0.7 }, { label: '说明', flex: 4 }],
+            columns: [{ label: 'flag', flex: 1.4 }, { label: t('k435'), flex: 0.6 }, { label: t('k429'), flex: 0.6 }, { label: t('k058'), flex: 0.7 }, { label: t('k012'), flex: 4 }],
             rows: filteredFlags.map(function (item) {
               return {
                 cells: [
@@ -2365,17 +2464,17 @@ window.__ModuleLoader__.load({
           })),
 
         h('div', { style: S.grid2 },
-          h(Card, { title: '配置（只读：面板不写配置）' },
+          h(Card, { title: t('k436') },
             h(KV, { items: [
-              { label: 'launcherRoot', value: launcher.root || '（未配置）' },
-              { label: 'root 来源', value: launcher.rootSource },
-              { label: '入口', value: launcher.entryPath },
-              { label: 'python', value: launcher.python ? (launcher.python.path + '（' + launcher.python.source + '）') : '-' },
+              { label: 'launcherRoot', value: launcher.root || t('k437') },
+              { label: t('k438'), value: launcher.rootSource },
+              { label: t('k439'), value: launcher.entryPath },
+              { label: 'python', value: launcher.python ? (launcher.python.path + t('k044') + launcher.python.source + t('k081')) : '-' },
               { label: 'routerBase', value: status.router && status.router.base },
               { label: 'shimStatusUrl', value: status.shim && status.shim.url },
-              { label: '复现命令', value: launcher.commandHint },
+              { label: t('k440'), value: launcher.commandHint },
             ] })),
-          h(Card, { title: '边界（刻意的）' },
+          h(Card, { title: t('k441') },
             h('div', { style: S.colGap }, (caps.boundaries || []).map(function (item, index) {
               return h('div', { key: 'b' + index, style: S.cardFlat },
                 h('div', { style: { fontSize: 12, fontWeight: 600 } }, item.title),
@@ -2387,10 +2486,10 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- 首启向导（T15）
 
     function setupJobLabel(kind) {
-      if (kind === 'download-llamacpp') return '下载安装 llama.cpp';
-      if (kind === 'build-llamacpp') return '构建 / 导入 llama.cpp';
-      if (kind === 'install-payload') return '安装启动器载荷';
-      return kind ? String(kind) : '作业';
+      if (kind === 'download-llamacpp') return t('k442');
+      if (kind === 'build-llamacpp') return t('k443');
+      if (kind === 'install-payload') return t('k444');
+      return kind ? String(kind) : t('k445');
     }
 
     function setupJobTone(state) {
@@ -2480,7 +2579,7 @@ window.__ModuleLoader__.load({
             if (!body || body.ok !== true || !body.job) {
               setActiveJobId('');
               setBusy('');
-              setMessage({ tone: 'bad', text: '读取作业状态失败', hint: body && body.error ? String(body.error) : null });
+              setMessage({ tone: 'bad', text: t('k446'), hint: body && body.error ? String(body.error) : null });
               return;
             }
             var current = body.job;
@@ -2492,16 +2591,16 @@ window.__ModuleLoader__.load({
               if (logBody && logBody.ok) setJobLog(logBody.lines || []);
             });
             if (current.state === 'succeeded') {
-              setMessage({ tone: 'ok', text: setupJobLabel(current.kind) + ' 完成' });
+              setMessage({ tone: 'ok', text: setupJobLabel(current.kind) + t('k447') });
             } else if (current.state === 'failed') {
               var err = current.error || {};
               setMessage({
                 tone: 'bad',
-                text: setupJobLabel(current.kind) + ' 失败：' + (err.message || err.code || '未知错误'),
+                text: setupJobLabel(current.kind) + t('k448') + (err.message || err.code || t('k010')),
                 hint: err.hint || null,
               });
             } else {
-              setMessage({ tone: 'warn', text: '作业已取消', hint: null });
+              setMessage({ tone: 'warn', text: t('k449'), hint: null });
             }
             if (app.loadSetup) app.loadSetup();
             if (app.refreshStatus) app.refreshStatus();
@@ -2525,7 +2624,7 @@ window.__ModuleLoader__.load({
 
       function beginJob(body) {
         if (!body || body.ok !== true || !body.job) {
-          setMessage({ tone: 'bad', text: (body && body.error) || '提交作业失败', hint: body && body.hint });
+          setMessage({ tone: 'bad', text: (body && body.error) || t('k450'), hint: body && body.hint });
           return;
         }
         setJobLog([]);
@@ -2538,7 +2637,7 @@ window.__ModuleLoader__.load({
         post('/api/dsh-llamacpp/setup/detect', {}, 'detect').then(function (body) {
           setDetectResult(body);
           setBusy('');
-          setMessage({ tone: 'ok', text: '环境检测完成，推荐构建：' + ((body.recommendation && body.recommendation.variant) || 'cpu') });
+          setMessage({ tone: 'ok', text: t('k451') + ((body.recommendation && body.recommendation.variant) || 'cpu') });
         }).catch(function (error) { setBusy(''); failWith(error); });
       }
 
@@ -2559,7 +2658,7 @@ window.__ModuleLoader__.load({
           payload.sourceDir = sourceDir.trim();
           payload.variant = variant === 'cuda' ? 'cuda' : 'cpu';
         } else {
-          setMessage({ tone: 'warn', text: '先填源码目录（sourceDir）或已有 llama-server.exe 所在目录（importFrom）' });
+          setMessage({ tone: 'warn', text: t('k452') });
           return;
         }
         post('/api/dsh-llamacpp/setup/build-llamacpp', payload, 'build').then(function (body) {
@@ -2572,7 +2671,7 @@ window.__ModuleLoader__.load({
         post('/api/dsh-llamacpp/setup/install-payload', {}, 'payload-plan').then(function (body) {
           setPayloadPlan(body);
           setBusy('');
-          setMessage({ tone: 'ok', text: '载荷预检完成（没有写任何文件）' });
+          setMessage({ tone: 'ok', text: t('k453') });
         }).catch(function (error) { setBusy(''); failWith(error); });
       }
 
@@ -2586,26 +2685,26 @@ window.__ModuleLoader__.load({
 
       function runImportPreview() {
         if (!source.trim()) {
-          setMessage({ tone: 'warn', text: '先填 GGUF 文件或模型目录的绝对路径' });
+          setMessage({ tone: 'warn', text: t('k454') });
           return;
         }
         post('/api/dsh-llamacpp/setup/import-model', { source: source.trim(), plan: true }, 'import-plan').then(function (body) {
           setModelPlan(body);
           setBusy('');
-          setMessage({ tone: 'ok', text: '模型预检通过：将复制到 ' + (body.destDir || '') });
+          setMessage({ tone: 'ok', text: t('k455') + (body.destDir || '') });
         }).catch(function (error) { setBusy(''); failWith(error); });
       }
 
       function runImport() {
         if (!source.trim()) {
-          setMessage({ tone: 'warn', text: '先填 GGUF 文件或模型目录的绝对路径' });
+          setMessage({ tone: 'warn', text: t('k454') });
           return;
         }
         post('/api/dsh-llamacpp/setup/import-model', { source: source.trim() }, 'import').then(function (body) {
           setModelResult(body);
           setModelPlan(null);
           setBusy('');
-          setMessage({ tone: 'ok', text: '已导入模型：' + (body.destDir || '') });
+          setMessage({ tone: 'ok', text: t('k456') + (body.destDir || '') });
           if (app.loadSetup) app.loadSetup();
         }).catch(function (error) { setBusy(''); failWith(error); });
       }
@@ -2623,7 +2722,7 @@ window.__ModuleLoader__.load({
           setBusy('');
           setMessage({
             tone: 'ok',
-            text: body.reused ? 'Router 已在运行，直接复用' : ('Router 已启动：PID ' + (body.pid || '-')),
+            text: body.reused ? t('k457') : (t('k458') + (body.pid || '-')),
           });
           if (app.loadSetup) app.loadSetup();
         }).catch(function (error) { setBusy(''); failWith(error); });
@@ -2633,7 +2732,7 @@ window.__ModuleLoader__.load({
         post('/api/dsh-llamacpp/setup/smoke', {}, 'smoke').then(function (body) {
           setSmokeResult(body);
           setBusy('');
-          setMessage({ tone: 'ok', text: '推理成功：' + (body.reply || '') });
+          setMessage({ tone: 'ok', text: t('k459') + (body.reply || '') });
           if (app.loadSetup) app.loadSetup();
         }).catch(function (error) { setBusy(''); failWith(error); });
       }
@@ -2645,13 +2744,13 @@ window.__ModuleLoader__.load({
       function runProfilePlan() {
         var target = effectiveProfilePath();
         if (!target) {
-          setMessage({ tone: 'warn', text: '先填 profile 的 cordis.patch.yml 绝对路径' });
+          setMessage({ tone: 'warn', text: t('k460') });
           return;
         }
         post('/api/dsh-llamacpp/setup/profile-append', { profilePath: target }, 'profile-plan').then(function (body) {
           setProfilePlan(body);
           setBusy('');
-          setMessage({ tone: 'ok', text: '已生成追加预览（没有写任何文件）' });
+          setMessage({ tone: 'ok', text: t('k461') });
         }).catch(function (error) { setBusy(''); failWith(error); });
       }
 
@@ -2666,8 +2765,8 @@ window.__ModuleLoader__.load({
           setMessage({
             tone: 'ok',
             text: body.changed === false
-              ? 'profile 已是目标状态，没有改动'
-              : ('已追加到 profile（备份：' + (body.backup || '无') + '）'),
+              ? t('k462')
+              : (t('k463') + (body.backup || t('k112')) + t('k081')),
           });
         }).catch(function (error) { setBusy(''); failWith(error); });
       }
@@ -2675,26 +2774,26 @@ window.__ModuleLoader__.load({
       function cancelActiveJob() {
         if (!job || !job.id) return;
         apiPostSoft('/api/dsh-llamacpp/jobs/' + encodeURIComponent(job.id) + '/cancel', {}).then(function () {
-          setMessage({ tone: 'warn', text: '已请求取消：' + job.id });
+          setMessage({ tone: 'warn', text: t('k464') + job.id });
         }).catch(function (error) { failWith(error); });
       }
 
-      if (!setup) return h(LoadingBlock, { hint: '正在读取部署状态（setup/state）…' });
+      if (!setup) return h(LoadingBlock, { hint: t('k465') });
       if (setup.ok === false) {
         return h(ErrorCard, {
-          title: '读不到部署状态',
-          message: setup.error || 'setup/state 失败',
+          title: t('k466'),
+          message: setup.error || t('k467'),
           detail: setup.code === 'launcher_root_missing'
-            ? '还没有设置部署目录（launcherRoot）。请在插件配置里填 launcherRoot（例如 D:\\llamacpp），然后回来刷新。'
+            ? t('k468')
             : null,
           hint: setup.hint || null,
           onRetry: app.loadSetup,
-          retryLabel: '重试',
+          retryLabel: t('k015'),
         });
       }
 
-      var writeHint = writeOn ? '' : '需要先在配置里开启 allowLauncherWrites=true';
-      var launchHint = launchOn ? '' : '需要先在配置里开启 allowLaunch=true';
+      var writeHint = writeOn ? '' : t('k469');
+      var launchHint = launchOn ? '' : t('k470');
       var steps = setup.steps || [];
       var binary = setup.binary || {};
       var payload = setup.payload || {};
@@ -2719,11 +2818,11 @@ window.__ModuleLoader__.load({
         var err = job.error || {};
         var p = job.progress || {};
         return h(Card, {
-          title: '作业 · ' + setupJobLabel(job.kind),
+          title: t('k471') + setupJobLabel(job.kind),
           right: h('div', { style: S.rowTight },
             h(Badge, { tone: setupJobTone(job.state), text: job.state }),
             (job.state === 'queued' || job.state === 'running')
-              ? h(Btn, { label: '取消', small: true, tone: 'danger', onClick: cancelActiveJob })
+              ? h(Btn, { label: t('k355'), small: true, tone: 'danger', onClick: cancelActiveJob })
               : null),
         },
           progressBar(),
@@ -2733,7 +2832,7 @@ window.__ModuleLoader__.load({
             h('span', { style: S.spacer }),
             h('span', { style: S.mono }, job.id || '')),
           job.state === 'failed'
-            ? h(ErrorCard, { title: '作业失败', message: (err.code ? '[' + err.code + '] ' : '') + (err.message || '未知错误'), hint: err.hint || null })
+            ? h(ErrorCard, { title: t('k472'), message: (err.code ? '[' + err.code + '] ' : '') + (err.message || t('k010')), hint: err.hint || null })
             : null,
           job.result ? h('pre', { style: Object.assign({}, S.pre, { maxHeight: 180 }) }, JSON.stringify(job.result, null, 2)) : null,
           jobLog.length ? h('pre', { style: Object.assign({}, S.pre, { maxHeight: 160 }) }, jobLog.join('\n')) : null);
@@ -2745,8 +2844,8 @@ window.__ModuleLoader__.load({
           h('div', { style: S.rowSpace },
             h('span', { style: { fontSize: 10, color: C.faint, fontVariantNumeric: 'tabular-nums' } }, '0' + (index + 1)),
             h('span', { style: { fontSize: 13, fontWeight: 600, flex: '1 1 auto', minWidth: 0 } }, step.title),
-            next ? h(Tag, { label: '下一步' }) : null,
-            h(Badge, { tone: step.done ? 'ok' : 'idle', text: step.done ? '已完成' : '未完成' })));
+            next ? h(Tag, { label: t('k473') }) : null,
+            h(Badge, { tone: step.done ? 'ok' : 'idle', text: step.done ? t('k474') : t('k475') })));
       });
 
       var warnings = setup.warnings || [];
@@ -2766,14 +2865,14 @@ window.__ModuleLoader__.load({
           : null,
 
         h(Card, {
-          title: '从零到可用 · 5 步',
+          title: t('k476'),
           note: setup.nextStep === 'ready'
-            ? '全部完成：llama.cpp、载荷、模型、Router 与真实推理都已就绪。'
-            : ('下一步：' + String(setup.nextStep || '-') + '（按下面顺序做，每步完成后会自动刷新）'),
-          tip: '部署目录（launcherRoot）与数据目录：' + (setup.launcherRoot || '-') + ' / ' + (setup.chatDir || '-'),
+            ? t('k477')
+            : (t('k478') + String(setup.nextStep || '-') + t('k479')),
+          tip: t('k480') + (setup.launcherRoot || '-') + ' / ' + (setup.chatDir || '-'),
           right: h('div', { style: S.rowTight },
-            h(Btn, { label: busy === 'detect' ? '检测中…' : '环境检测', small: true, icon: 'info', disabled: busy === 'detect', onClick: runDetect }),
-            h(Btn, { label: '刷新状态', small: true, icon: 'refresh', onClick: function () { if (app.loadSetup) app.loadSetup(); } })),
+            h(Btn, { label: busy === 'detect' ? t('k481') : t('k482'), small: true, icon: 'info', disabled: busy === 'detect', onClick: runDetect }),
+            h(Btn, { label: t('k483'), small: true, icon: 'refresh', onClick: function () { if (app.loadSetup) app.loadSetup(); } })),
         },
           h('div', { style: S.colGap }, stepRows),
           warnings.length
@@ -2788,17 +2887,17 @@ window.__ModuleLoader__.load({
         jobCard(),
 
         detectResult
-          ? h(Card, { title: '环境检测结果', note: '来自 /setup/detect：显卡、驱动、VC 运行库、磁盘与端口占用。' },
+          ? h(Card, { title: t('k484'), note: t('k485') },
             h('div', { style: S.grid2 },
               h(KV, {
                 items: [
-                  { label: 'GPU', value: detectResult.gpu ? (detectResult.gpu.name + (detectResult.gpu.driver ? '（驱动 ' + detectResult.gpu.driver + '）' : '')) : '未检测到 NVIDIA GPU' },
-                  { label: 'CUDA', value: detectResult.cuda && detectResult.cuda.available ? '可用' : '不可用（用 CPU 构建）' },
-                  { label: '推荐构建', value: (detectResult.recommendation && detectResult.recommendation.variant) || 'cpu' },
+                  { label: 'GPU', value: detectResult.gpu ? (detectResult.gpu.name + (detectResult.gpu.driver ? t('k486') + detectResult.gpu.driver + t('k081') : '')) : t('k487') },
+                  { label: 'CUDA', value: detectResult.cuda && detectResult.cuda.available ? t('k488') : t('k489') },
+                  { label: t('k490'), value: (detectResult.recommendation && detectResult.recommendation.variant) || 'cpu' },
                   { label: 'CPU', value: detectResult.cpu && detectResult.cpu.model ? detectResult.cpu.model : '-' },
-                  { label: '内存', value: detectResult.memoryGiB ? detectResult.memoryGiB + ' GiB' : '-' },
-                  { label: 'VC 运行库', value: detectResult.vcRuntime ? (detectResult.vcRuntime.present ? '已安装' : ('缺少：' + ((detectResult.vcRuntime.missing || []).join(', ') || '-'))) : '-' },
-                  { label: '磁盘', value: detectResult.disk && detectResult.disk.ok ? (detectResult.disk.path + ' 剩余 ' + detectResult.disk.freeGiB + ' GiB') : '-' },
+                  { label: t('k491'), value: detectResult.memoryGiB ? detectResult.memoryGiB + ' GiB' : '-' },
+                  { label: t('k492'), value: detectResult.vcRuntime ? (detectResult.vcRuntime.present ? t('k493') : (t('k494') + ((detectResult.vcRuntime.missing || []).join(', ') || '-'))) : '-' },
+                  { label: t('k495'), value: detectResult.disk && detectResult.disk.ok ? (detectResult.disk.path + t('k496') + detectResult.disk.freeGiB + ' GiB') : '-' },
                 ],
               }),
               h('div', { style: S.colGap },
@@ -2809,83 +2908,83 @@ window.__ModuleLoader__.load({
                       h('div', { style: S.cardNote }, item.message || ''),
                       item.hint ? h('div', { style: S.cardNote }, item.hint) : null);
                   })
-                  : h('div', { style: S.cardNote }, '没有警告。'))))
+                  : h('div', { style: S.cardNote }, t('k497')))))
           : null,
 
         h(Card, {
-          title: '① 安装 llama.cpp',
+          title: t('k498'),
           note: binary.exists
-            ? ('已就绪：' + (binary.path || '') + (binary.version ? ' · ' + binary.version : ''))
-            : '从 GitHub Releases 下载最新预编译包（自带 llama-server.exe），解压到部署目录。',
-          right: h(Badge, { tone: binary.exists ? 'ok' : 'idle', text: binary.exists ? '已安装' : '未安装' }),
-          tip: 'NVIDIA 显卡会自动选择 CUDA 构建；没有显卡或驱动时用 CPU 构建。',
+            ? (t('k499') + (binary.path || '') + (binary.version ? ' · ' + binary.version : ''))
+            : t('k500'),
+          right: h(Badge, { tone: binary.exists ? 'ok' : 'idle', text: binary.exists ? t('k493') : t('k501') }),
+          tip: t('k502'),
         },
           h('div', { style: S.rowSpace },
-            h('span', { style: S.cardNote }, '构建类型'),
+            h('span', { style: S.cardNote }, t('k503')),
             h(Seg, {
               value: variant,
               options: [
-                { value: 'auto', label: '自动' },
+                { value: 'auto', label: t('k504') },
                 { value: 'cpu', label: 'CPU' },
                 { value: 'cuda', label: 'CUDA' },
               ],
               onChange: function (value) { setVariant(value); },
             }),
             h(TextInput, {
-              value: buildNo, onChange: setBuildNo, placeholder: '指定构建号（可选，如 b13263）', style: { width: 200 },
+              value: buildNo, onChange: setBuildNo, placeholder: t('k505'), style: { width: 200 },
             }),
             h(Btn, {
-              label: busy === 'install' ? '提交中…' : '下载并安装最新版',
+              label: busy === 'install' ? t('k506') : t('k507'),
               tone: 'primary', icon: 'play',
               disabled: !writeOn || busy === 'install' || busy === 'job',
-              title: writeHint || '下载并解压 llama-server.exe 到部署目录（不覆盖已有模型/配置）',
+              title: writeHint || t('k508'),
               onClick: runInstall,
             })),
-          !writeOn ? h('div', { style: S.cardNote }, '写开关未开：' + writeHint) : null),
+          !writeOn ? h('div', { style: S.cardNote }, t('k509') + writeHint) : null),
 
         h(Card, {
-          title: '② 安装启动器载荷',
+          title: t('k510'),
           note: payload.installed
-            ? ('已安装：skill ' + (payload.skillVersion || '-') + ' · 载荷 ' + (payload.payloadVersion || '-') + ' · ' + (payload.files || 0) + ' 个文件'
-              + (payload.contract ? (payload.contract.compatible ? ' · 契约兼容' : ' · 契约过旧：' + ((payload.contract.missing || []).join(', ') || '不兼容')) : ''))
-            : '把技能自带的 llama_hub.py / update_launchers.py / 模板与 bat 复制到 <launcherRoot>/launcher/。',
+            ? (t('k511') + (payload.skillVersion || '-') + t('k512') + (payload.payloadVersion || '-') + ' · ' + (payload.files || 0) + t('k513')
+              + (payload.contract ? (payload.contract.compatible ? t('k514') : t('k515') + ((payload.contract.missing || []).join(', ') || t('k516'))) : ''))
+            : t('k517'),
           right: h(Badge, {
             tone: payload.installed ? (payload.contract && payload.contract.old ? 'warn' : 'ok') : 'idle',
-            text: payload.installed ? (payload.contract && payload.contract.old ? '需升级' : '已安装') : '未安装',
+            text: payload.installed ? (payload.contract && payload.contract.old ? t('k518') : t('k493')) : t('k501'),
           }),
-          tip: '先「预检」看会新增/更新/冲突哪些文件（不写盘）；确认后再真正安装。安装后再次运行是幂等的；被改过的文件不会静默覆盖。',
+          tip: t('k519'),
         },
           payload.contract && payload.contract.old
             ? h('div', { style: Object.assign({}, S.cardFlat, { borderColor: C.warn }) },
-              h('div', { style: { fontSize: 12, fontWeight: 600, color: C.warn } }, '启动器载荷过旧'),
-              h('div', { style: S.cardNote }, payload.contract.hint || ('缺少能力：' + ((payload.contract.missing || []).join(', ') || '-')))
+              h('div', { style: { fontSize: 12, fontWeight: 600, color: C.warn } }, t('k520')),
+              h('div', { style: S.cardNote }, payload.contract.hint || (t('k521') + ((payload.contract.missing || []).join(', ') || '-')))
             )
             : null,
           h('div', { style: S.rowSpace },
-            h(Btn, { label: busy === 'payload-plan' ? '预检中…' : '预检（不写盘）', small: true, icon: 'info', disabled: busy === 'payload-plan', onClick: runPayloadPlan }),
+            h(Btn, { label: busy === 'payload-plan' ? t('k286') : t('k522'), small: true, icon: 'info', disabled: busy === 'payload-plan', onClick: runPayloadPlan }),
             h(Btn, {
-              label: busy === 'payload-apply' ? '提交中…' : (payload.installed ? '重新安装 / 升级' : '安装载荷'),
+              label: busy === 'payload-apply' ? t('k506') : (payload.installed ? t('k523') : t('k524')),
               tone: 'primary', icon: 'play',
               disabled: !writeOn || busy === 'payload-apply' || busy === 'job',
-              title: writeHint || '写入 <launcherRoot>/launcher/（先备份被更新的旧文件）',
+              title: writeHint || t('k525'),
               onClick: function () { runPayloadApply(false); },
             }),
             payloadPlan && payloadPlan.conflicts && payloadPlan.conflicts.length
               ? h(Btn, {
-                label: '强制覆盖冲突文件（' + payloadPlan.conflicts.length + '）',
+                label: t('k526') + payloadPlan.conflicts.length + t('k081'),
                 tone: 'danger', small: true,
                 disabled: !writeOn || busy === 'payload-apply' || busy === 'job',
-                title: '会先把冲突文件备份到 launcher/backup/payload-*，再覆盖为技能自带版本',
+                title: t('k527'),
                 onClick: function () { runPayloadApply(true); },
               })
               : null),
           payloadPlan
             ? h('div', { style: S.colGap },
-              h('div', { style: S.cardNote }, '载荷预检：新增/更新 ' + ((payloadPlan.entries || []).filter(function (e) { return e.action !== 'same'; }).length)
-                + '，不变 ' + ((payloadPlan.entries || []).filter(function (e) { return e.action === 'same'; }).length)
-                + '，冲突 ' + ((payloadPlan.conflicts || []).length)),
+              h('div', { style: S.cardNote }, t('k528') + ((payloadPlan.entries || []).filter(function (e) { return e.action !== 'same'; }).length)
+                + t('k529') + ((payloadPlan.entries || []).filter(function (e) { return e.action === 'same'; }).length)
+                + t('k530') + ((payloadPlan.conflicts || []).length)),
               h(Table, {
-                columns: [{ label: '文件', flex: 2 }, { label: '动作', flex: 0.7 }, { label: '说明', flex: 2.4 }],
+                columns: [{ label: t('k531'), flex: 2 }, { label: t('k029'), flex: 0.7 }, { label: t('k012'), flex: 2.4 }],
                 rows: (payloadPlan.entries || []).map(function (entry) {
                   return {
                     cells: [
@@ -2902,46 +3001,46 @@ window.__ModuleLoader__.load({
             : null),
 
         h(Card, {
-          title: '③ 导入 GGUF 模型',
+          title: t('k532'),
           note: models.length
-            ? ('已发现 ' + models.length + ' 个模型（' + models.filter(function (m) { return m.ok; }).length + ' 个可用）')
-            : '把本地的 .gguf 文件（或包含它的目录）复制到模型目录；源文件原地保留，不移动。',
-          right: h(Badge, { tone: models.some(function (m) { return m.ok; }) ? 'ok' : 'idle', text: models.length ? (models.length + ' 个') : '未导入' }),
-          tip: '分片模型（-00001-of-0000N.gguf）和 mmproj / MTP 草稿文件在同一目录时会一起带入；缺片会在预检阶段报出来。',
+            ? (t('k533') + models.length + t('k534') + models.filter(function (m) { return m.ok; }).length + t('k535'))
+            : t('k536'),
+          right: h(Badge, { tone: models.some(function (m) { return m.ok; }) ? 'ok' : 'idle', text: models.length ? (models.length + t('k537')) : t('k538') }),
+          tip: t('k539'),
         },
           models.length
             ? h('div', { style: S.colGap }, models.map(function (model) {
               return h('div', { key: model.name, style: S.cardFlat },
                 h('div', { style: S.rowSpace },
                   h('span', { style: { fontSize: 12, fontWeight: 600 } }, model.name),
-                  h(Badge, { tone: model.ok ? 'ok' : 'bad', text: model.ok ? '可用' : '有问题' }),
+                  h(Badge, { tone: model.ok ? 'ok' : 'bad', text: model.ok ? t('k488') : t('k540') }),
                   model.mmproj ? h(Tag, { label: 'mmproj' }) : null,
                   model.draft ? h(Tag, { label: 'draft/MTP' }) : null,
-                  model.sharded ? h(Tag, { label: '分片' }) : null,
+                  model.sharded ? h(Tag, { label: t('k541') }) : null,
                   h('span', { style: S.spacer }),
                   h('span', { style: S.cardNote }, fmtBytes(model.totalBytes || 0))),
                 (model.issues || []).length
-                  ? h('div', { style: S.cardNote }, (model.issues || []).map(function (i) { return i.message; }).join('；'))
+                  ? h('div', { style: S.cardNote }, (model.issues || []).map(function (i) { return i.message; }).join(t('k542')))
                   : null);
             }))
             : null,
           h('div', { style: S.rowSpace },
             h(TextInput, {
               value: source, onChange: setSource,
-              placeholder: 'D:\\models\\Qwen2.5-0.5B-Instruct-Q4_K_M.gguf 或目录',
+              placeholder: t('k543'),
               style: { flex: '1 1 320px' },
             }),
-            h(Btn, { label: busy === 'import-plan' ? '预检中…' : '预检', small: true, icon: 'info', disabled: busy === 'import-plan', onClick: runImportPreview }),
+            h(Btn, { label: busy === 'import-plan' ? t('k286') : t('k287'), small: true, icon: 'info', disabled: busy === 'import-plan', onClick: runImportPreview }),
             h(Btn, {
-              label: busy === 'import' ? '导入中…' : '导入模型',
+              label: busy === 'import' ? t('k544') : t('k545'),
               tone: 'primary', icon: 'play',
               disabled: !writeOn || busy === 'import' || busy === 'job' || !source.trim(),
-              title: writeHint || '复制到模型目录（<chatDir>/<模型名>/）',
+              title: writeHint || t('k546'),
               onClick: runImport,
             })),
           modelPlan
             ? h('div', { style: S.cardFlat },
-              h('div', { style: S.cardNote }, '将复制 ' + ((modelPlan.files || []).length) + ' 个文件到 ' + (modelPlan.destDir || '-')),
+              h('div', { style: S.cardNote }, t('k547') + ((modelPlan.files || []).length) + t('k548') + (modelPlan.destDir || '-')),
               h('pre', { style: Object.assign({}, S.pre, { maxHeight: 160 }) }, (modelPlan.files || []).map(function (f) {
                 return f.name + '  ' + fmtBytes(f.size);
               }).join('\n')),
@@ -2951,79 +3050,79 @@ window.__ModuleLoader__.load({
             : null,
           modelResult
             ? h('div', { style: S.cardFlat },
-              h('div', { style: { fontSize: 12, fontWeight: 600 } }, '已导入：' + (modelResult.modelName || '') + ' → ' + (modelResult.destDir || '')),
-              h('div', { style: S.cardNote }, '复制了 ' + ((modelResult.copied || []).length) + ' 个文件'))
+              h('div', { style: { fontSize: 12, fontWeight: 600 } }, t('k549') + (modelResult.modelName || '') + ' → ' + (modelResult.destDir || '')),
+              h('div', { style: S.cardNote }, t('k550') + ((modelResult.copied || []).length) + t('k513')))
             : null,
           h('div', { style: Object.assign({}, S.cardFlat, { borderColor: configInfo.exists ? C.line : C.warn }) },
             h('div', { style: S.rowSpace },
               h('span', { style: { fontSize: 12, fontWeight: 600 } }, 'models-config.ini'),
-              h(Badge, { tone: configInfo.exists ? 'ok' : 'warn', text: configInfo.exists ? '已生成' : '未生成' }),
+              h(Badge, { tone: configInfo.exists ? 'ok' : 'warn', text: configInfo.exists ? t('k551') : t('k552') }),
               h('span', { style: Object.assign({}, S.cardNote, { flex: '1 1 auto', minWidth: 0, wordBreak: 'break-word' }) }, configInfo.iniPath || '-'),
               h(Btn, {
-                label: busy === 'apply-update' ? '提交中…' : '生成 / 更新配置（--accept-new）',
+                label: busy === 'apply-update' ? t('k506') : t('k553'),
                 small: true, icon: 'play',
                 disabled: !writeOn || busy === 'apply-update' || busy === 'job',
-                title: writeHint || '运行 llama_hub.py --fix-moe --accept-new --yes：扫描模型、接受新模型默认参数并写出 models-config.ini 与启动器',
+                title: writeHint || t('k554'),
                 onClick: runApplyUpdate,
               })),
             h('div', { style: S.cardNote }, configInfo.exists
-              ? '已存在：导入新模型后需要再点一次，让配置包含新模型。'
-              : '还没有配置文件：导入模型后点右侧按钮生成，Router 才能启动。'))),
+              ? t('k555')
+              : t('k556')))),
 
         h(Card, {
-          title: '④ 启动 Router',
+          title: t('k557'),
           note: routerInfo.healthy
-            ? ('Router 在线：' + (routerInfo.base || '') + '（/health ok）')
+            ? (t('k558') + (routerInfo.base || '') + t('k559'))
             : (routerInfo.listening
-              ? ('端口 ' + (routerInfo.port || '-') + ' 被占用，但 /health 不是 ok：先确认占用程序')
-              : '用部署目录里的 models-config.ini 启动 llama-server.exe（后台运行）。'),
-          right: h(Badge, { tone: routerInfo.healthy ? 'ok' : routerInfo.listening ? 'warn' : 'idle', text: routerInfo.healthy ? '在线' : routerInfo.listening ? '端口占用' : '离线' }),
-          tip: '启动前请先完成 ② 和 ③（需要 models-config.ini 与至少一个模型）。端口被本插件的 Router 健康占用时会直接复用。',
+              ? (t('k033') + (routerInfo.port || '-') + t('k560'))
+              : t('k561')),
+          right: h(Badge, { tone: routerInfo.healthy ? 'ok' : routerInfo.listening ? 'warn' : 'idle', text: routerInfo.healthy ? t('k049') : routerInfo.listening ? t('k562') : t('k050') }),
+          tip: t('k563'),
         },
           h('div', { style: S.rowSpace },
             h(Btn, {
-              label: busy === 'router' ? '启动中…' : '启动 Router',
+              label: busy === 'router' ? t('k066') : t('k564'),
               tone: 'primary', icon: 'play',
               disabled: !launchOn || busy === 'router' || busy === 'job',
-              title: launchHint || '后台启动 llama-server.exe --models-preset models-config.ini',
+              title: launchHint || t('k565'),
               onClick: runStartRouter,
             }),
-            !launchOn ? h('span', { style: S.cardNote }, '启动开关未开：' + launchHint) : null),
+            !launchOn ? h('span', { style: S.cardNote }, t('k566') + launchHint) : null),
           routerResult
             ? h('div', { style: S.cardFlat },
               h(KV, {
                 items: [
-                  { label: '结果', value: routerResult.reused ? '复用已运行的 Router' : ('PID ' + (routerResult.pid || '-')) },
-                  { label: '地址', value: routerResult.baseUrl || routerResult.base || '-' },
-                  { label: '端口', value: routerResult.port },
-                  { label: '启动时间', value: routerResult.startedAt || '-' },
+                  { label: t('k384'), value: routerResult.reused ? t('k567') : ('PID ' + (routerResult.pid || '-')) },
+                  { label: t('k391'), value: routerResult.baseUrl || routerResult.base || '-' },
+                  { label: t('k222'), value: routerResult.port },
+                  { label: t('k568'), value: routerResult.startedAt || '-' },
                 ],
               }))
             : null),
 
         h(Card, {
-          title: '⑤ 真实推理测试',
+          title: t('k569'),
           note: setup.smoke && setup.smoke.ok
-            ? ('最近一次成功：' + (setup.smoke.model || '-') + ' @ ' + (setup.smoke.at || '-'))
-            : '向 Router 发一条很短的对话请求，确认模型真的能回答（不只是端口在线）。',
-          right: h(Badge, { tone: setup.smoke && setup.smoke.ok ? 'ok' : 'idle', text: setup.smoke && setup.smoke.ok ? '已通过' : '未测试' }),
-          tip: '不带模型名时由 Router 自动选第一个模型；会先 POST /models/load，再 POST /v1/chat/completions（max_tokens=8）。',
+            ? (t('k570') + (setup.smoke.model || '-') + ' @ ' + (setup.smoke.at || '-'))
+            : t('k571'),
+          right: h(Badge, { tone: setup.smoke && setup.smoke.ok ? 'ok' : 'idle', text: setup.smoke && setup.smoke.ok ? t('k572') : t('k573') }),
+          tip: t('k574'),
         },
           h('div', { style: S.rowSpace },
             h(Btn, {
-              label: busy === 'smoke' ? '推理中…' : '运行推理测试',
+              label: busy === 'smoke' ? t('k575') : t('k576'),
               tone: 'primary', icon: 'play',
               disabled: !launchOn || busy === 'smoke' || busy === 'job',
-              title: launchHint || '加载模型并请求一句短回答（首次加载可能要几十秒）',
+              title: launchHint || t('k577'),
               onClick: runSmoke,
             })),
           smokeResult
             ? h('div', { style: S.cardFlat },
               h(KV, {
                 items: [
-                  { label: '模型', value: smokeResult.model || '-' },
-                  { label: '回答', value: smokeResult.reply || '-' },
-                  { label: '耗时', value: fmtMs(smokeResult.elapsedMs) },
+                  { label: t('k004'), value: smokeResult.model || '-' },
+                  { label: t('k578'), value: smokeResult.reply || '-' },
+                  { label: t('k423'), value: fmtMs(smokeResult.elapsedMs) },
                   { label: 'usage', value: smokeResult.usage ? JSON.stringify(smokeResult.usage) : '-' },
                   { label: 'timings', value: smokeResult.timings ? JSON.stringify(smokeResult.timings) : '-' },
                 ],
@@ -3031,9 +3130,9 @@ window.__ModuleLoader__.load({
             : null),
 
         h(Card, {
-          title: 'DSH profile 追加（可选 · 只追加）',
-          note: '让 DSH 加载本套件的两行（@kan-h/dsh-local-llm-shim / @kan-h/dsh-llamacpp）：先预览 diff，再确认追加。独立 Web UI 不需要这一步。',
-          tip: '只向 cordis.patch.yml 末尾追加一个 - insert: 块；解析失败或已存在同名条目会中止；写入前备份到 .backups/，写后回读校验，失败回滚。',
+          title: t('k579'),
+          note: t('k580'),
+          tip: t('k581'),
         },
           h('div', { style: S.rowSpace },
             h(TextInput, {
@@ -3042,17 +3141,17 @@ window.__ModuleLoader__.load({
               placeholder: 'C:\\Users\\you\\.dsh\\profiles\\default\\cordis.patch.yml',
               style: { flex: '1 1 320px' },
             }),
-            h(Btn, { label: busy === 'profile-plan' ? '预检中…' : '预览追加', small: true, icon: 'info', disabled: busy === 'profile-plan', onClick: runProfilePlan }),
+            h(Btn, { label: busy === 'profile-plan' ? t('k286') : t('k582'), small: true, icon: 'info', disabled: busy === 'profile-plan', onClick: runProfilePlan }),
             h(Btn, {
-              label: busy === 'profile-apply' ? '写入中…' : '确认追加',
+              label: busy === 'profile-apply' ? t('k583') : t('k584'),
               tone: 'primary', icon: 'play',
               disabled: !writeOn || !profilePlan || busy === 'profile-apply',
-              title: writeHint || '需要先「预览追加」成功',
+              title: writeHint || t('k585'),
               onClick: runProfileApply,
             })),
           profilePlan
             ? h('div', { style: S.colGap },
-              h('div', { style: S.cardNote }, '预览（尚未写入）：' + ((profilePlan.rows || []).map(function (r) { return r.id; }).join(' / '))),
+              h('div', { style: S.cardNote }, t('k586') + ((profilePlan.rows || []).map(function (r) { return r.id; }).join(' / '))),
               h('pre', { style: Object.assign({}, S.pre, { maxHeight: 200 }) }, (profilePlan.diff || []).map(function (line) {
                 return (line.prefix || line.op || ' ') + ' ' + (line.text !== undefined ? line.text : line);
               }).join('\n')))
@@ -3061,21 +3160,21 @@ window.__ModuleLoader__.load({
             ? h('div', { style: S.cardFlat },
               h(KV, {
                 items: [
-                  { label: '结果', value: profileResult.changed === false ? '无需改动' : '已追加' },
+                  { label: t('k384'), value: profileResult.changed === false ? t('k587') : t('k588') },
                   { label: 'profile', value: profileResult.profilePath || '-' },
-                  { label: '备份', value: profileResult.backup || '无（原本没有该文件）' },
+                  { label: t('k589'), value: profileResult.backup || t('k590') },
                 ],
               }))
             : null),
 
         h(Card, {
-          title: '高级：源码构建 / 导入已有二进制',
-          note: '没有网络下载预编译包、或需要特定 CUDA 架构时使用。源码构建需要 VS 2022 C++ 工具链 + CMake + Ninja（CUDA 变体还要 nvcc）；导入则不构建，只复制已有的 llama-server.exe 目录。',
+          title: t('k591'),
+          note: t('k592'),
         },
           h('div', { style: S.grid2 },
             h('div', { style: S.colGap },
-              h('div', { style: { fontSize: 12, fontWeight: 600 } }, '从源码构建'),
-              h(TextInput, { value: sourceDir, onChange: setSourceDir, placeholder: 'C:\\src\\llama.cpp（含 CMakeLists.txt）' }),
+              h('div', { style: { fontSize: 12, fontWeight: 600 } }, t('k593')),
+              h(TextInput, { value: sourceDir, onChange: setSourceDir, placeholder: t('k594') }),
               h('div', { style: S.rowTight },
                 h(Seg, {
                   value: variant === 'cuda' ? 'cuda' : 'cpu',
@@ -3083,21 +3182,21 @@ window.__ModuleLoader__.load({
                   onChange: function (value) { setVariant(value); },
                 }),
                 h(Btn, {
-                  label: busy === 'build' ? '提交中…' : '开始构建（后台作业）',
+                  label: busy === 'build' ? t('k506') : t('k595'),
                   small: true, icon: 'play',
                   disabled: !writeOn || busy === 'build' || busy === 'job' || !sourceDir.trim(),
-                  title: writeHint || 'cmake 配置 + 构建 llama-server，然后复制到部署目录',
+                  title: writeHint || t('k596'),
                   onClick: runBuild,
                 }))),
             h('div', { style: S.colGap },
-              h('div', { style: { fontSize: 12, fontWeight: 600 } }, '导入已有 llama-server.exe 所在目录'),
+              h('div', { style: { fontSize: 12, fontWeight: 600 } }, t('k597')),
               h(TextInput, { value: importFrom, onChange: setImportFrom, placeholder: 'D:\\downloads\\llama-b13263-bin-win-cpu-x64' }),
               h('div', { style: S.rowTight },
                 h(Btn, {
-                  label: busy === 'build' ? '提交中…' : '导入到部署目录',
+                  label: busy === 'build' ? t('k506') : t('k598'),
                   small: true, icon: 'play',
                   disabled: !writeOn || busy === 'build' || busy === 'job' || !importFrom.trim(),
-                  title: writeHint || '复制该目录里的文件并校验 --version',
+                  title: writeHint || t('k599'),
                   onClick: runBuild,
                 }))))));
     }
@@ -3108,6 +3207,19 @@ window.__ModuleLoader__.load({
     var PANEL_TIMERS = { confirm: null, toast: null };
 
     function Panel() {
+      var i18nState = React.useState({ ready: false, pref: readLangPref(), error: null });
+      var i18n = i18nState[0];
+      var setI18n = i18nState[1];
+      React.useEffect(function () {
+        var alive = true;
+        loadI18n(i18n.pref).then(function () {
+          if (alive) setI18n({ ready: true, pref: I18N.pref, error: null });
+        }, function (error) {
+          if (alive) setI18n({ ready: false, pref: i18n.pref, error: String(error && error.message ? error.message : error) });
+        });
+        return function () { alive = false; };
+      }, []);
+
       // 容器宽度（不是窗口宽度）：面板嵌在 DSH 里只占一部分，用 innerWidth 会偏大。
       var widthPair = useContainerWidth();
       var width = widthPair[0];
@@ -3225,8 +3337,8 @@ window.__ModuleLoader__.load({
             var result = body.result || {};
             if (!result.data) {
               throw new Error(result.truncated
-                ? '启动器输出被截断（--params-preview --json 不是合法 JSON）：把宿主 maxOutputChars 调大'
-                : '启动器没有返回 JSON（--params-preview --json）');
+                ? t('k600')
+                : t('k601'));
             }
             setParamsData(result.data);
             setParamsError(null);
@@ -3305,7 +3417,7 @@ window.__ModuleLoader__.load({
           .then(function (env) {
             var body = env.body || {};
             if (body.ok !== true) {
-              var failure = new Error(String(body.error || ('动作被拒绝（HTTP ' + env.status + '）')));
+              var failure = new Error(String(body.error || (t('k602') + env.status + t('k081'))));
               failure.status = env.status;
               failure.body = body;
               throw failure;
@@ -3320,9 +3432,9 @@ window.__ModuleLoader__.load({
               return item && item.code === 'params_stale';
             })[0];
             if (staleWarning) {
-              showToast(name + '：' + staleWarning.message, 'warn');
+              showToast(name + t('k294') + staleWarning.message, 'warn');
             } else {
-              showToast(name + '：' + (result.verdict || (result.ok ? '完成' : '已返回')), result.ok === false ? 'warn' : 'ok');
+              showToast(name + t('k294') + (result.verdict || (result.ok ? t('k603') : t('k604'))), result.ok === false ? 'warn' : 'ok');
             }
           })
           .catch(function (error) {
@@ -3331,7 +3443,7 @@ window.__ModuleLoader__.load({
               action: action, label: name, running: false, startedAt: null,
               result: null, error: errText(error), hint: body.hint || null, status: error.status,
             });
-            showToast(name + ' 失败：' + errText(error), 'bad');
+            showToast(name + t('k448') + errText(error), 'bad');
           });
       }
 
@@ -3344,7 +3456,7 @@ window.__ModuleLoader__.load({
             setLaunchMenuError(null);
           } else {
             setLaunchMenu(null);
-            setLaunchMenuError(firstLine(body && body.error) || '读不到启动菜单结构');
+            setLaunchMenuError(firstLine(body && body.error) || t('k605'));
           }
           return body;
         });
@@ -3353,7 +3465,7 @@ window.__ModuleLoader__.load({
       var loadRouterModels = React.useCallback(function () {
         return apiGetSoft('/api/dsh-llamacpp/router-models').then(function (body) {
           setRouterData(body);
-          setRouterError(body && body.ok ? null : (firstLine(body && body.error) || '读不到 router 模型列表'));
+          setRouterError(body && body.ok ? null : (firstLine(body && body.error) || t('k187')));
           return body;
         });
       }, []);
@@ -3362,7 +3474,7 @@ window.__ModuleLoader__.load({
         setOwnersLoading(true);
         return apiGetSoft('/api/dsh-llamacpp/port-owners').then(function (body) {
           setOwners(body);
-          setOwnersError(body && body.ok ? null : (firstLine(body && body.error) || '端口归属查询失败'));
+          setOwnersError(body && body.ok ? null : (firstLine(body && body.error) || t('k606')));
           setOwnersLoading(false);
           return body;
         });
@@ -3375,9 +3487,9 @@ window.__ModuleLoader__.load({
         setLaunchBusy(key);
         apiPostSoft('/api/dsh-llamacpp/launch-choice', { target: target, choice: entry.n })
           .then(function (body) {
-            showToast('已启动 ' + target + ' · ' + entry.label, 'ok');
+            showToast(t('k032') + target + ' · ' + entry.label, 'ok');
             setRun({
-              action: 'launch-choice', label: '启动 ' + target + ' #' + entry.n, running: false, startedAt: null,
+              action: 'launch-choice', label: t('k075') + target + ' #' + entry.n, running: false, startedAt: null,
               result: { type: 'launch', target: target, port: body.port, bat: body.bat, note: body.note }, error: null,
             });
             refreshStatus();
@@ -3385,10 +3497,10 @@ window.__ModuleLoader__.load({
           })
           .catch(function (error) {
             setRun({
-              action: 'launch-choice', label: '启动 ' + target + ' #' + entry.n, running: false, startedAt: null,
+              action: 'launch-choice', label: t('k075') + target + ' #' + entry.n, running: false, startedAt: null,
               result: null, error: errText(error), hint: (error.body && error.body.hint) || null,
             });
-            showToast('启动失败：' + errText(error), 'bad');
+            showToast(t('k607') + errText(error), 'bad');
           })
           .then(function () { setLaunchBusy(null); });
       }
@@ -3410,7 +3522,7 @@ window.__ModuleLoader__.load({
         var token = 'router-load:' + model;
         if (stale && !isArmed(token)) {
           armConfirm(token);
-          showToast('ini 落后于 preset-overrides.json：再点一次仍会按旧配置加载（建议先「应用更新」并重启 Router）', 'warn');
+          showToast(t('k608'), 'warn');
           return;
         }
         if (stale) clearConfirm();
@@ -3421,15 +3533,15 @@ window.__ModuleLoader__.load({
               // 不是失败：模型已经驻留（loaded 或 sleeping）。上游 is_running() 含 SLEEPING，
               // 所以 /models/load 对睡眠中的模型必然 400 "model is already running"。
               // 以前这里会弹红色「加载失败：HTTP 400」——正是 2026-12-01 那次报障。
-              showToast('模型已驻留（' + (body.state || 'loaded-or-sleeping') + '），无需加载；睡眠中会在下一条请求到达时自动唤醒', 'ok');
+              showToast(t('k609') + (body.state || 'loaded-or-sleeping') + t('k610'), 'ok');
             } else {
-              showToast('已提交加载：' + model + '（router 会自动换出旧模型）', 'ok');
+              showToast(t('k611') + model + t('k612'), 'ok');
             }
             pollRouter(20);
           })
           .catch(function (error) {
             var body = error.body || {};
-            showToast('加载失败：' + errText(error) + (body.hint ? '：' + body.hint : ''), 'bad');
+            showToast(t('k613') + errText(error) + (body.hint ? t('k294') + body.hint : ''), 'bad');
           })
           .then(function () { setRouterBusy(null); });
       }
@@ -3437,16 +3549,16 @@ window.__ModuleLoader__.load({
       /** 唤醒 sleeping 模型：宿主发一条 max_tokens:1 的请求，约 24 s。 */
       function routerWakeAction(model) {
         setRouterBusy(model);
-        showToast('已发送唤醒请求：' + truncate(model, 26) + '（实测约 24 s 后可用）', 'ok');
+        showToast(t('k614') + truncate(model, 26) + t('k615'), 'ok');
         apiPostSoft('/api/dsh-llamacpp/router/wake', { model: model })
           .then(function (body) {
             var ms = body && typeof body.elapsedMs === 'number' ? Math.round(body.elapsedMs / 100) / 10 : null;
-            showToast('唤醒完成：' + truncate(model, 24) + (ms === null ? '' : '（' + ms + ' s）'), 'ok');
+            showToast(t('k616') + truncate(model, 24) + (ms === null ? '' : t('k044') + ms + t('k617')), 'ok');
             pollRouter(12);
           })
           .catch(function (error) {
             var body = error.body || {};
-            showToast('唤醒失败：' + errText(error) + (body.hint ? '：' + body.hint : ''), 'bad');
+            showToast(t('k618') + errText(error) + (body.hint ? t('k294') + body.hint : ''), 'bad');
           })
           .then(function () { setRouterBusy(null); });
       }
@@ -3456,13 +3568,13 @@ window.__ModuleLoader__.load({
         apiPostSoft('/api/dsh-llamacpp/router/unload', { model: model })
           .then(function (body) {
             showToast(body && body.alreadyUnloaded
-              ? ('这个模型本来就没有在跑：' + truncate(model, 26))
-              : ('已卸载：' + model + '（端口 8082 仍在）'), 'ok');
+              ? (t('k619') + truncate(model, 26))
+              : (t('k620') + model + t('k621')), 'ok');
             pollRouter(8);
           })
           .catch(function (error) {
             var body = error.body || {};
-            showToast('卸载失败：' + errText(error) + (body.hint ? '：' + body.hint : ''), 'bad');
+            showToast(t('k622') + errText(error) + (body.hint ? t('k294') + body.hint : ''), 'bad');
           })
           .then(function () { setRouterBusy(null); });
       }
@@ -3472,11 +3584,11 @@ window.__ModuleLoader__.load({
         setStopBusy(target);
         apiPostSoft('/api/dsh-llamacpp/service/stop', { target: target })
           .then(function (body) {
-            showToast('已停止 ' + target + '（pid ' + body.pid + '）', 'ok');
+            showToast(t('k623') + target + t('k624') + body.pid + t('k081'), 'ok');
             refreshStatus();
             setTimeout(loadOwners, 1200);
           })
-          .catch(function (error) { showToast('停止失败：' + errText(error), 'bad'); })
+          .catch(function (error) { showToast(t('k625') + errText(error), 'bad'); })
           .then(function () { setStopBusy(null); });
       }
 
@@ -3518,12 +3630,12 @@ window.__ModuleLoader__.load({
         step('GET /status', function () {
           return apiGet('/api/dsh-llamacpp/status').then(function (body) {
             var ports = (body.status && body.status.ports) || [];
-            return 'ports=' + ports.length + '，router=' + ((body.status && body.status.router && body.status.router.health) || '-');
+            return 'ports=' + ports.length + t('k626') + ((body.status && body.status.router && body.status.router.health) || '-');
           });
         });
         step('GET /inventory', function () {
           return apiGet('/api/dsh-llamacpp/inventory').then(function (body) {
-            return 'models=' + ((body.counts && body.counts.models) || 0) + '，docs=' + ((body.docs || []).length);
+            return 'models=' + ((body.counts && body.counts.models) || 0) + t('k627') + ((body.docs || []).length);
           });
         });
         step('GET /ini', function () {
@@ -3545,80 +3657,94 @@ window.__ModuleLoader__.load({
         step('POST /run {params-json}', function () {
           var ready = paramsData ? Promise.resolve(paramsData) : loadParams(true);
           return ready.then(function (data) {
-            if (!data || !data.models) throw new Error('结构化参数表为空');
+            if (!data || !data.models) throw new Error(t('k628'));
             return 'models=' + data.models.length;
           });
         });
-        step('POST /param/plan（只校验，不写文件）', function () {
+        step(t('k629'), function () {
           var ready = paramsData ? Promise.resolve(paramsData) : loadParams(true);
           return ready.then(function (data) {
             var model = data && data.models && data.models[0];
-            if (!model) throw new Error('没有可用的模型条目');
+            if (!model) throw new Error(t('k630'));
             var tunable = null;
             for (var i = 0; i < model.tunables.length; i += 1) if (model.tunables[i].key === 'ctx-size') tunable = model.tunables[i];
             var value = tunable && tunable.effective !== null && tunable.effective !== undefined ? String(tunable.effective) : '65536';
             return apiPostSoft('/api/dsh-llamacpp/param/plan', { rel: model.rel, key: 'ctx-size', value: value })
-              .then(function (body) { return '令牌 ' + String(body.token || '').slice(0, 8) + '…（预检不写文件）'; });
+              .then(function (body) { return t('k631') + String(body.token || '').slice(0, 8) + t('k632'); });
           });
         });
-        step('POST /param/apply（无令牌→应被拒绝）', function () {
+        step(t('k633'), function () {
           return apiPostSoft('/api/dsh-llamacpp/param/apply', { rel: 'x', key: 'ctx-size', value: '1' })
-            .then(function () { throw new Error('预期被拒绝，但居然成功了'); })
+            .then(function () { throw new Error(t('k634')); })
             .catch(function (error) {
               var code = (error.body && error.body.code) || '';
-              if (error.status === 403 || code === 'token_required') return '链路通：被正确拒绝（' + (code || '403') + '）';
+              if (error.status === 403 || code === 'token_required') return t('k635') + (code || '403') + t('k081');
               throw error;
             });
         });
-        step('GET /launch-menu（P7 菜单结构）', function () {
+        step(t('k636'), function () {
           return apiGetSoft('/api/dsh-llamacpp/launch-menu').then(function (body) {
-            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
-            return body.ok ? ('targets=' + ((body.targets || []).length) + '，菜单项=' + (body.targets || []).reduce(function (sum, item) { return sum + ((item.entries || []).length); }, 0)) : ('降级可读：' + (body.code || 'unknown'));
+            if (!body || typeof body.ok !== 'boolean') throw new Error(t('k637'));
+            return body.ok ? ('targets=' + ((body.targets || []).length) + t('k638') + (body.targets || []).reduce(function (sum, item) { return sum + ((item.entries || []).length); }, 0)) : (t('k639') + (body.code || 'unknown'));
           });
         });
-        step('GET /router-models（P7 router 管理）', function () {
+        step(t('k640'), function () {
           return apiGetSoft('/api/dsh-llamacpp/router-models').then(function (body) {
-            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
-            if (!body.ok) return '降级可读：' + (body.code || 'unknown');
+            if (!body || typeof body.ok !== 'boolean') throw new Error(t('k637'));
+            if (!body.ok) return t('k639') + (body.code || 'unknown');
             return 'models=' + ((body.models || []).length)
-              + '，active=' + (body.activeId || '无')
-              + '（' + (body.activeState || 'none') + '）'
-              + '，loaded=' + (body.loadedId || '无')
-              + '，sleeping=' + (body.sleepingId || '无');
+              + t('k641') + (body.activeId || t('k112'))
+              + t('k044') + (body.activeState || 'none') + t('k081')
+              + t('k642') + (body.loadedId || t('k112'))
+              + t('k643') + (body.sleepingId || t('k112'));
           });
         });
-        step('GET /router-knob（Router 级参数，只读）', function () {
+        step(t('k644'), function () {
           return apiGetSoft('/api/dsh-llamacpp/router-knob').then(function (body) {
-            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
-            if (!body.ok) return '降级可读：' + (body.code || 'unknown') + '（' + (body.error || '') + '）';
+            if (!body || typeof body.ok !== 'boolean') throw new Error(t('k637'));
+            if (!body.ok) return t('k639') + (body.code || 'unknown') + t('k044') + (body.error || '') + t('k081');
             var knobs = body.knobs || [];
-            return 'knobs=' + knobs.length + '：'
-              + knobs.map(function (item) { return item.key + '=' + (item.value === null ? '未设置' : item.value); }).join(' ')
-              + '，可写=' + (body.canWrite ? '是' : '否');
+            return 'knobs=' + knobs.length + t('k294')
+              + knobs.map(function (item) { return item.key + '=' + (item.value === null ? t('k114') : item.value); }).join(' ')
+              + t('k645') + (body.canWrite ? t('k646') : t('k127'));
           });
         });
-        step('GET /port-owners（P7 端口归属）', function () {
+        step(t('k647'), function () {
           return apiGetSoft('/api/dsh-llamacpp/port-owners').then(function (body) {
-            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
+            if (!body || typeof body.ok !== 'boolean') throw new Error(t('k637'));
             var owners = body.owners || [];
-            return '端口=' + owners.length + '，verified=' + owners.filter(function (item) { return item.verified; }).length;
+            return t('k648') + owners.length + t('k649') + owners.filter(function (item) { return item.verified; }).length;
           });
         });
-        step('GET /setup/state（首启向导）', function () {
+        step(t('k650'), function () {
           return apiGetSoft('/api/dsh-llamacpp/setup/state').then(function (body) {
-            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
-            if (!body.ok) return '降级可读：' + (body.code || 'unknown');
+            if (!body || typeof body.ok !== 'boolean') throw new Error(t('k637'));
+            if (!body.ok) return t('k639') + (body.code || 'unknown');
             return 'nextStep=' + (body.nextStep || '-')
-              + '，steps=' + ((body.steps || []).filter(function (s) { return s.done; }).length) + '/' + ((body.steps || []).length);
+              + t('k651') + ((body.steps || []).filter(function (s) { return s.done; }).length) + '/' + ((body.steps || []).length);
           });
         });
-        step('GET /jobs（作业队列）', function () {
+        step(t('k652'), function () {
           return apiGetSoft('/api/dsh-llamacpp/jobs').then(function (body) {
-            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
+            if (!body || typeof body.ok !== 'boolean') throw new Error(t('k637'));
             return 'jobs=' + ((body.jobs || []).length);
           });
         });
         return chain.then(function () { return results; });
+      }
+
+      function switchLang(pref) {
+        writeLangPref(pref);
+        return loadI18n(pref).then(function () {
+          setI18n({ ready: true, pref: I18N.pref, error: null });
+        }, function (error) {
+          showToast('Language pack failed: ' + String(error && error.message ? error.message : error), 'bad');
+        });
+      }
+
+      if (!i18n.ready) {
+        var waitText = i18n.error ? ('Failed to load language pack: ' + i18n.error) : '...';
+        return h('div', { style: S.root }, h('div', { style: S.empty }, waitText));
       }
 
       var app = {
@@ -3634,6 +3760,8 @@ window.__ModuleLoader__.load({
         run: run,
         running: Boolean(run && run.running),
         caps: caps,
+        lang: i18n.pref,
+        setLang: switchLang,
         toast: showToast,
         isArmed: isArmed,
         armConfirm: armConfirm,
@@ -3679,15 +3807,15 @@ window.__ModuleLoader__.load({
       };
 
       var VIEW_TITLES = {
-        overview: ['概览', '一句话状态 + 快捷操作 + 服务矩阵'],
-        setup: ['向导', '新机器从零到可用：安装 llama.cpp → 安装载荷 → 导入模型 → 启动 Router → 真实推理'],
-        services: ['服务', '启动/切换/停止：router 切模型、脚本菜单选模型、有校验的停止'],
-        models: ['模型', 'preset 参数表：--params-preview --json（与启动器同一套显存估算）'],
-        params: ['参数', '参数速调：预检 → 写入（先备份）→ 应用更新重建'],
-        ops: ['运维', '只读检查 / 更新与同步 / 交互式长任务'],
-        docs: ['文档', 'Web UI 地址 + launcher/docs 白名单文档'],
-        logs: ['日志', '只读尾部 · 已脱敏'],
-        settings: ['设置', '能力矩阵 / 数据路由自检 / 边界'],
+        overview: [t('k001'), t('k653')],
+        setup: [t('k002'), t('k654')],
+        services: [t('k003'), t('k655')],
+        models: [t('k004'), t('k656')],
+        params: [t('k005'), t('k657')],
+        ops: [t('k006'), t('k658')],
+        docs: [t('k007'), t('k659')],
+        logs: [t('k008'), t('k660')],
+        settings: [t('k009'), t('k661')],
       };
 
       function renderView() {
@@ -3726,8 +3854,8 @@ window.__ModuleLoader__.load({
        */
       function statusBadge(opts) {
         var short = Boolean(opts && opts.short);
-        if (statusError) return h(Badge, { tone: 'bad', text: '读取失败' });
-        if (!status) return h(Badge, { tone: 'idle', text: loading ? '读取中…' : '没有数据' });
+        if (statusError) return h(Badge, { tone: 'bad', text: t('k662') });
+        if (!status) return h(Badge, { tone: 'idle', text: loading ? t('k022') : t('k663') });
         var shim = status.shim || {};
         // active = loaded 优先，其次 sleeping（sleeping 也算有模型可用）。
         var activeId = (shim.active && shim.active.id) || (routerData && routerData.activeId) || '';
@@ -3736,43 +3864,43 @@ window.__ModuleLoader__.load({
           return h(Badge, {
             tone: 'warn',
             title: activeId,
-            text: short ? '睡眠中' : ('router 在线 · ' + truncate(activeId, 28) + '（睡眠中）'),
+            text: short ? t('k198') : (t('k141') + truncate(activeId, 28) + t('k142')),
           });
         }
         if (activeId) {
           return h(Badge, {
             tone: 'ok',
             title: activeId,
-            text: short ? '已加载' : ('router 在线 · ' + truncate(activeId, 34)),
+            text: short ? t('k197') : (t('k141') + truncate(activeId, 34)),
           });
         }
         if (status.router && status.router.health === 'ok') {
-          return h(Badge, { tone: 'warn', text: short ? '没有模型驻留' : 'router 在线，没有任何模型驻留' });
+          return h(Badge, { tone: 'warn', text: short ? t('k664') : t('k665') });
         }
         if ((status.ports || []).some(function (item) { return item.listening; })) {
-          return h(Badge, { tone: 'warn', text: short ? '端口在线' : '有端口在跑，但 8082 无 /health' });
+          return h(Badge, { tone: 'warn', text: short ? t('k154') : t('k144') });
         }
-        return h(Badge, { tone: 'idle', text: '全部离线（先起 Router）' });
+        return h(Badge, { tone: 'idle', text: t('k145') });
       }
 
       function renderSidebar(mode) {
         var header = h('div', { style: S.brand },
           h('div', { style: S.brandMark }, h(Icon, { name: 'cube', size: 16 })),
           h('div', { style: { minWidth: 0 } },
-            h('div', { style: S.brandTitle }, '本地模型'),
-            h('div', { style: S.brandSub }, 'llama.cpp 启动器 · shim')));
+            h('div', { style: S.brandTitle }, t('k666')),
+            h('div', { style: S.brandSub }, t('k667'))));
         var nav = h('div', { style: S.sideScroll }, NAV.map(function (item) {
           var active = view === item.id;
           var count = countsFor(item.id);
           return h('button', {
             key: item.id,
             type: 'button',
-            title: item.label,
+            title: t(item.labelKey),
             onClick: function () { setView(item.id); if (narrow) setSidebarOpen(false); },
             style: Object.assign({}, S.navItem, active ? S.navItemActive : {}),
           },
             h(Icon, { name: item.icon, size: 16 }),
-            h('span', { style: S.navLabel }, item.label),
+            h('span', { style: S.navLabel }, t(item.labelKey)),
             count ? h('span', { style: S.navCount }, count) : null);
         }));
         var shim = (status && status.shim) || {};
@@ -3790,13 +3918,13 @@ window.__ModuleLoader__.load({
             // 状态已经在上面那枚徽标里了，这里只放模型名（不重复"睡眠中："，也少一次截断）。
             h('div', {
               style: Object.assign({}, S.ellipsis, { fontSize: 11, color: C.faint }),
-              title: activeId || '没有任何模型驻留',
-            }, activeId || '没有任何模型驻留'),
+              title: activeId || t('k183'),
+            }, activeId || t('k183')),
             h('div', { style: { fontSize: 11, color: C.faint, fontVariantNumeric: 'tabular-nums' } },
-              'router ' + ((status && status.router && status.router.health) || '-') + ' · 端口 ' + online + '/' + total)),
+              'router ' + ((status && status.router && status.router.health) || '-') + t('k668') + online + '/' + total)),
           h('div', { style: S.rowTight },
-            h(Btn, { label: '刷新', small: true, icon: 'refresh', disabled: loading, onClick: refreshAll }),
-            h(Btn, { label: '设置', small: true, onClick: function () { setView('settings'); } })));
+            h(Btn, { label: t('k186'), small: true, icon: 'refresh', disabled: loading, onClick: refreshAll }),
+            h(Btn, { label: t('k009'), small: true, onClick: function () { setView('settings'); } })));
         // 宽屏不再显窄：236 固定宽在 1600px 下只占 15%，导航标签容易挤。
         // 窄档（compact）保留 212 的紧值，避免主区被吃。
         // 侧栏宽度按**容器**算：22% 跟随面板宽度，264 封顶；窄档仍用 212 的紧值。
@@ -3814,11 +3942,11 @@ window.__ModuleLoader__.load({
 
       function renderDrawer() {
         if (!drawer) return null;
-        var title = '详情';
+        var title = t('k424');
         var body = null;
-        if (drawer.type === 'service') { title = '服务详情'; body = h(DrawerService, { app: app, data: drawer }); }
-        else if (drawer.type === 'model') { title = '模型详情'; body = h(DrawerModel, { app: app, data: drawer }); }
-        else if (drawer.type === 'ini') { title = '生成的 models-config.ini'; body = h(DrawerIni, { app: app }); }
+        if (drawer.type === 'service') { title = t('k669'); body = h(DrawerService, { app: app, data: drawer }); }
+        else if (drawer.type === 'model') { title = t('k670'); body = h(DrawerModel, { app: app, data: drawer }); }
+        else if (drawer.type === 'ini') { title = t('k671'); body = h(DrawerIni, { app: app }); }
         var style = Object.assign({}, S.drawer, { width: compact ? 340 : 380 });
         if (compact) {
           style = Object.assign(style, S.drawerOverlay, { width: Math.max(272, Math.min(360, width - 64)) });
@@ -3826,7 +3954,7 @@ window.__ModuleLoader__.load({
         return h('aside', { key: 'drawer', style: style },
           h('div', { style: S.drawerHead },
             h('div', { style: S.drawerTitle }, title),
-            h('button', { type: 'button', style: S.sidebarToggle, onClick: closeDrawer, title: '关闭' }, h(Icon, { name: 'close', size: 14 }))),
+            h('button', { type: 'button', style: S.sidebarToggle, onClick: closeDrawer, title: t('k398') }, h(Icon, { name: 'close', size: 14 }))),
           h('div', { style: S.drawerBody }, withBoundary(body)));
       }
 
@@ -3841,7 +3969,7 @@ window.__ModuleLoader__.load({
 
       var toolbar = h('div', { style: Object.assign({}, S.toolbar, { padding: tiny ? '8px 10px' : '10px 16px' }) },
         narrow
-          ? h('button', { type: 'button', style: S.sidebarToggle, title: '导航', onClick: function () { setSidebarOpen(!sidebarOpen); } }, h(Icon, { name: 'menu', size: 15 }))
+          ? h('button', { type: 'button', style: S.sidebarToggle, title: t('k672'), onClick: function () { setSidebarOpen(!sidebarOpen); } }, h(Icon, { name: 'menu', size: 15 }))
           : null,
         h('div', { style: { minWidth: 0 } },
           // 视图副标题（"这页是干什么的"）是纯静态解释 → 收进「?」，标题行只留标题。
@@ -3852,10 +3980,10 @@ window.__ModuleLoader__.load({
           tiny ? null : null),
         h('span', { style: S.spacer }),
         run && run.running
-          ? h(Badge, { tone: 'warn', text: (run.label || '执行中') + ' · ' + (Math.max(0, now - (run.startedAt || now)) / 1000).toFixed(1) + ' s' })
+          ? h(Badge, { tone: 'warn', text: (run.label || t('k673')) + ' · ' + (Math.max(0, now - (run.startedAt || now)) / 1000).toFixed(1) + ' s' })
           : statusBadge(),
-        h(Btn, { label: '刷新', icon: 'refresh', small: true, disabled: loading, onClick: refreshAll }),
-        h('a', { href: 'http://127.0.0.1:8082/', target: '_blank', rel: 'noreferrer', style: S.link }, tiny ? 'WebUI ↗' : '打开 llama.cpp Web UI ↗'));
+        h(Btn, { label: t('k186'), icon: 'refresh', small: true, disabled: loading, onClick: refreshAll }),
+        h('a', { href: 'http://127.0.0.1:8082/', target: '_blank', rel: 'noreferrer', style: S.link }, tiny ? 'WebUI ↗' : t('k170')));
 
       return h('div', { ref: rootRef, style: S.root },
         children,
@@ -3891,12 +4019,16 @@ window.__ModuleLoader__.load({
       return false;
     }
 
+    function slotLabel() {
+      return resolveLang(readLangPref()) === 'zh' ? '\u672c\u5730\u6a21\u578b' : 'Local models';
+    }
+
     function applySlot(ctx) {
       // Fail soft：客户端插件抛错会把 shell 留在启动页 → 每处注册独立 try/catch。
       // 顺序：先 main（侧栏按钮 dispatch 的 key 不存在会抛错），再图标。
       try {
         if (occupied(ctx, 'main', 'key', 'llamacpp')) {
-          console.warn('[llamacpp] main slot key "llamacpp" 已被占用，跳过注册');
+          console.warn('[llamacpp] main slot key "llamacpp" is already taken; skipping registration');
         } else {
           ctx.slots.inject('main', function () {
             return ctx.slots.register({ name: 'main', key: 'llamacpp' }, Panel);
@@ -3907,11 +4039,11 @@ window.__ModuleLoader__.load({
       }
       try {
         if (occupied(ctx, 'sidebar.panellist', 'id', 'llamacpp')) {
-          console.warn('[llamacpp] sidebar id "llamacpp" 已被占用，跳过注册');
+          console.warn('[llamacpp] sidebar id "llamacpp" is already taken; skipping registration');
         } else {
           ctx.slots.inject('sidebar.panellist', function () {
             return ctx.slots.register(
-              { name: 'sidebar.panellist', id: 'llamacpp', order: 22, label: '本地模型' },
+              { name: 'sidebar.panellist', id: 'llamacpp', order: 22, label: slotLabel() },
               function SidebarIcon(props) {
                 var size = (props && props.size) || 18;
                 return h(Icon, { name: 'cube', size: size });

@@ -14,7 +14,7 @@
 | T04 | 进行中 | 适配器按 (kind, path) 合并挂载：同路径多方法合并为一个 exact handler、`:param` 路由挂 prefix；仍需使用实际 DSH 安装包和兼容启动器验证 |
 | T05 | 本地通过（待 VM） | 作业队列接入 core：4 种 kind（`download-llamacpp`/`build-llamacpp`/`install-payload`/`apply-update`）、持久化、重启恢复、同 kind 串行、取消经 AbortSignal（构建/下载杀进程树）、失败保留 hint/detail；单测 `jobs.test.js` + `handlers.test.js`，cleanroom 真实跑通 install-payload 与 apply-update 作业 |
 | T06 | 进行中 | 两种入口共享面板源码；新增「向导」视图（setup/state 驱动、作业轮询、载荷预检/强制、模型预检、Router 启动、推理测试、profile 追加）；真实浏览器连续视频验收待 VM |
-| T07 | 未开始 | 面板文案仍是中文硬编码，词典化待做 |
+| T07 | 本地通过 | `tools/extract-i18n.mjs` 一次性提取：`client.js` 891 处字符串字面量 → 675 条去重 key（含新增 4 条语言设置 = 677 键）；`clients/panel/locales/{zh,en}.json` 键集一致、英文无 CJK；`GET /setup/i18n/:lang` 提供词典；设置页可切跟随系统/中文/English；`i18n.test.js` 断言零裸 CJK 且故意插入裸文案会失败 |
 | T08–T10 | 未开始 | 指标采集/存储/对比（规格 §5.4） |
 | T11 | VM 实测通过（无 GPU / CPU 构建） | `detect/release/install-llamacpp` 与 job 接线；2026-12-14 干净 Win11 25H2 VM：环境检测推荐 cpu，UI 点「下载并安装最新版」经 `LLAMACPP_GH_MIRROR=https://gh-proxy.com` 下载 `llama-b13265-bin-win-cpu-x64.zip`(27,233,898 B) → 解压 52 文件 → 校验 `1.1.1-dev (build 13265)`，作业 65 s；断网/盘满/资产缺失/校验失败由单测覆盖；GPU/CUDA 分支未在真机跑 |
 | T12 | VM + cleanroom 通过 | `payload.js` 幂等安装/冲突拒绝+force/备份/`.payload.json`/`--help` 契约探测；VM：预检 7 create → 安装 39 ms → `skill v3.17.3 · 载荷 7a0620… · 契约兼容`；cleanroom：dry-run→conflict→force（备份）→compatible；旧载荷 `--router-params` 报 `launcher_contract_old` |
@@ -42,8 +42,12 @@ T11–T15 收尾（已提交）：向导视图在全新部署（无 `llama-serve
 `apply-update` 作业先 `--extract --chat <chatDir>` 引导注册表再更新；`LLAMACPP_GH_MIRROR` 可选镜像。
 第二轮 VM 实测（`files/t11t15/vm-acceptance-t11-t15-20261214.md`）：全新 Win11 25H2 VM 只用向导 UI
 从空目录到真实回答 `OK`（1.93 s / 73.56 tok/s），连续录屏 6:54、25 张截图；VM 与产物全部删除并核验。
-**仍未完成**：T07 i18n、T08–T10 指标、T14 真机 CUDA 构建、T17 真实 DSH 安装、T20 宿主 GPU 冒烟；
+**仍未完成**：T08–T10 指标、T14 真机 CUDA 构建、T17 真实 DSH 安装、T20 宿主 GPU 冒烟；
 宿主机私人部署保持未改动。
+T07（已提交）：面板文案全部改为 `t('kNNN')`，`zh.json`/`en.json` 各 677 键，
+`/setup/i18n/:lang` 提供词典，设置页可切换语言（跟随系统/中文/English），
+扫描测试禁止 `client.js` 出现 CJK 字面量；宿主/启动器返回的数据（能力说明、模型 note、日志、文档）
+按原文展示，不在客户端词典范围内。
 
 ## 依赖图
 

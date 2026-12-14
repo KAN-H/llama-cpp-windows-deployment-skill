@@ -27,6 +27,7 @@ import {
   describeExit, incompatibleLauncherOption, launchLauncher, openWithShell, resolveLauncherRoot,
   runHubCommand, targetAvailable,
 } from '../lib/launcher.js';
+import { readLocale } from '../lib/i18n.js';
 import { createLogger, tailLines } from '../lib/log.js';
 import { launchWithChoice, readLaunchMenus } from '../lib/menus.js';
 import { applyParamAndRebuild, applyParamChange, planParamChange } from '../lib/params.js';
@@ -104,6 +105,8 @@ export function createCore(options = {}) {
     collectSetupState,
     startManagedRouter,
     runInferenceSmoke,
+    // i18n (T07)
+    readLocale,
     ...given,
   };
 
@@ -996,6 +999,14 @@ export function createCore(options = {}) {
     return result;
   });
 
+  const getI18n = (input) => safe(async () => {
+    const params = input && typeof input === 'object' && input.params && typeof input.params === 'object' ? input.params : {};
+    const raw = params.lang !== undefined ? params.lang : (input && typeof input === 'object' ? input.lang : '');
+    const result = deps.readLocale(raw);
+    if (result && result.ok === true) log(`setup i18n lang=${result.lang} keys=${result.count}`);
+    return result;
+  });
+
   const runSmokeTest = (input) => safe(async () => {
     if (!cfg.allowLaunch) return { ok: false, code: 'launch_disabled', error: 'allowLaunch=false: refusing to run the inference smoke test' };
     const payload = input && typeof input === 'object' ? input : {};
@@ -1063,6 +1074,7 @@ export function createCore(options = {}) {
       importModelAction,
       startRouter,
       runSmokeTest,
+      getI18n,
     },
   };
 }
