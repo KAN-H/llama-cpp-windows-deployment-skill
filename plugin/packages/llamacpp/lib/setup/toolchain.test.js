@@ -11,6 +11,7 @@ function tempDir() {
 
 test('compute capabilities map to CMake CUDA architecture tokens', () => {
   assert.equal(cudaArchitecture('12.0'), '120');
+  assert.equal(cudaArchitecture('120'), '120');
   assert.equal(cudaArchitecture('8.6'), '86');
   assert.equal(cudaArchitecture(''), null);
   assert.equal(cudaArchitecture('native'), null);

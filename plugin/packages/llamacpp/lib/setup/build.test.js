@@ -190,6 +190,24 @@ test('runBuildCommand streams output and kills the process tree when aborted', a
   assert.ok(lines.some((line) => line.includes('hello-from-child')));
 });
 
+test('runBuildCommand passes a cmd.exe /c line verbatim so quoted paths with spaces work', { skip: process.platform !== 'win32' }, async () => {
+  const root = tempDir();
+  try {
+    const batDir = path.join(root, 'proof dir with spaces');
+    fs.mkdirSync(batDir, { recursive: true });
+    const bat = path.join(batDir, 'probe bat.cmd');
+    fs.writeFileSync(bat, '@echo off\r\necho PROBE_OK\r\n', 'utf8');
+    const lines = [];
+    const result = await runBuildCommand('cmd.exe', ['/d', '/s', '/c', `call "${bat}" >nul && echo DONE_AFTER_CALL`], {
+      onLine: (line) => lines.push(line),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(lines.some((line) => line.includes('DONE_AFTER_CALL')), 'the command after the quoted call never ran');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('importExistingServer copies the exe and sibling DLLs into the deployment root', async () => {
   const root = tempDir();
   try {

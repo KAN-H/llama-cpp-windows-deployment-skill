@@ -21,7 +21,7 @@
 | T11 | VM 实测通过（无 GPU / CPU 构建） | `detect/release/install-llamacpp` 与 job 接线；2026-12-14 干净 Win11 25H2 VM：环境检测推荐 cpu，UI 点「下载并安装最新版」经 `LLAMACPP_GH_MIRROR=https://gh-proxy.com` 下载 `llama-b13265-bin-win-cpu-x64.zip`(27,233,898 B) → 解压 52 文件 → 校验 `1.1.1-dev (build 13265)`，作业 65 s；断网/盘满/资产缺失/校验失败由单测覆盖；GPU/CUDA 分支未在真机跑 |
 | T12 | VM + cleanroom 通过 | `payload.js` 幂等安装/冲突拒绝+force/备份/`.payload.json`/`--help` 契约探测；VM：预检 7 create → 安装 39 ms → `skill v3.17.3 · 载荷 7a0620… · 契约兼容`；cleanroom：dry-run→conflict→force（备份）→compatible；旧载荷 `--router-params` 报 `launcher_contract_old` |
 | T13 | VM 追加通过（DSH 加载未验） | `yaml-lite`+`profile`+`/setup/profile-append`：VM 里对 `cordis.patch.yml` 预览→确认追加，原块逐字保留、追加两行、`.backups/cordis.patch.yml.bak-*` 备份；冲突中止/解析失败/回滚有单测；**真实 DSH 加载未验证** |
-| T14 | 部分完成 | `toolchain`+`build`：vswhere/VS/cmake/ninja/nvcc/git 检测与安装指引、vcvars64 构建命令、进程树取消、构建作业/日志、`importFrom` 导入；**未做真实 CUDA 源码构建** |
+| T14 | 真机 CUDA 构建通过 | `toolchain`+`build`：vswhere/VS2022/cmake/ninja/nvcc(13.3)/git 检测、vcvars64 同进程调用、进程树取消、作业/日志、`importFrom`；2026-12-14 宿主机（RTX 5060 Ti / sm_120）用 `buildLlamaCpp` 真实跑通：`-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120`，4m17s 产出 9 文件（含 ggml-cuda.dll 73.8 MB），`llama-server.exe --version` = `1.1.1-dev (build 13220, commit 0528f5a21)`，`--list-devices` 识别 `CUDA0: NVIDIA GeForce RTX 5060 Ti (16283 MiB)`；顺带修复 cmd.exe 参数被转义导致 `vcvars64.bat` 带空格路径失败（`windowsVerbatimArguments`）与 `arch=120` 形式 |
 | T15 | VM 实测通过（空机 UI 5/5） | 干净 VM 仅用向导视图完成：环境检测 → 安装 llama.cpp → 载荷预检/安装 → 模型预检/导入 → `apply-update`（先 `--extract` 引导注册表再 `--accept-new`）生成 `models-config.ini` → 启动 Router(8082, /health ok) → 真实推理 `OK` 1.93 s / 73.56 tok/s → `nextStep=ready`；连续录屏 6:54 + 25 张截图 |
 | T16 | 本地通过 | 68 个公开跟踪文件逐字节校验；缺失、漂移、多余文件、源路径 junction 和脚本路径扫描有负向测试；cleanroom 冒烟复核包内载荷与打包白名单；CI 已接线但尚未远程运行 |
 | T17 | 进行中 | 三包打包清单、suite 版本展开与 `npm pack` 实际产物通过 cleanroom 冒烟；真实 DSH 安装与技能注册未完成 |
@@ -44,8 +44,10 @@ T11–T15 收尾（已提交）：向导视图在全新部署（无 `llama-serve
 `apply-update` 作业先 `--extract --chat <chatDir>` 引导注册表再更新；`LLAMACPP_GH_MIRROR` 可选镜像。
 第二轮 VM 实测（`files/t11t15/vm-acceptance-t11-t15-20261214.md`）：全新 Win11 25H2 VM 只用向导 UI
 从空目录到真实回答 `OK`（1.93 s / 73.56 tok/s），连续录屏 6:54、25 张截图；VM 与产物全部删除并核验。
-**仍未完成**：T14 真机 CUDA 构建、T17 真实 DSH 安装、T20 宿主 GPU 冒烟；
+**仍未完成**：T17 真实 DSH 安装、T20 宿主 GPU 冒烟；
 宿主机私人部署保持未改动。
+T14（已提交）：修复 cmd.exe `/c` 参数转义（否则带空格的 `vcvars64.bat` 路径无法执行）与 `cudaArchitecture('120')`；
+宿主机真实 CUDA 构建通过（4m17s，`ggml-cuda.dll`，`--list-devices` 识别 CUDA0 RTX 5060 Ti）。
 T08–T10（已提交）：新增 `GET /metrics` 与 `POST /metrics/compare` 两条路由（共 36 条）；
 指标库 `lib/metrics/{prometheus,collect,overrides,store,compare}.js` + 33 条测试；
 smoke 成功自动落盘记录（timings / nvidia-smi 显存 / commit / paramsHash / tuning.measured 只读关联）；

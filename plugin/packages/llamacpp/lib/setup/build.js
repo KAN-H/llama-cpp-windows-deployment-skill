@@ -36,7 +36,16 @@ export function runBuildCommand(command, args, options = {}) {
     if (signal?.aborted) { resolve({ status: null, stdout: '', stderr: '', aborted: true }); return; }
     let child;
     try {
-      child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: false });
+      // cmd.exe must receive the /c line verbatim: Node's default argument
+      // quoting turns the inner `"C:\Program Files\...\vcvars64.bat"` into
+      // `\"...\"`, which cmd cannot resolve.
+      const verbatim = process.platform === 'win32' && /(?:^|[\\/])cmd(?:\.exe)?$/i.test(command);
+      child = spawn(command, args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: false,
+        windowsVerbatimArguments: verbatim,
+      });
     } catch (error) {
       resolve({ status: -1, stdout: '', stderr: String(error?.message ?? error), aborted: false });
       return;

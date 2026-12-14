@@ -23,8 +23,10 @@ function firstLine(text) {
 export function cudaArchitecture(computeCap) {
   const text = String(computeCap || '').trim();
   const match = /^(\d+)\.(\d+)$/.exec(text);
-  if (!match) return null;
-  return `${match[1]}${match[2]}`;
+  if (match) return `${match[1]}${match[2]}`;
+  // Already in CMake form ("120"); reject words like "native".
+  if (/^\d{2,3}$/.test(text)) return text;
+  return null;
 }
 
 /** Find `vcvars64.bat` through vswhere, falling back to the standard VS 2022 layout. */
