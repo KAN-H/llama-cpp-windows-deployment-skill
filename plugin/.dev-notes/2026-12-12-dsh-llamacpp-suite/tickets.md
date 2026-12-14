@@ -25,6 +25,7 @@
 | T15 | VM 实测通过（空机 UI 5/5） | 干净 VM 仅用向导视图完成：环境检测 → 安装 llama.cpp → 载荷预检/安装 → 模型预检/导入 → `apply-update`（先 `--extract` 引导注册表再 `--accept-new`）生成 `models-config.ini` → 启动 Router(8082, /health ok) → 真实推理 `OK` 1.93 s / 73.56 tok/s → `nextStep=ready`；连续录屏 6:54 + 25 张截图 |
 | T16 | 本地通过 | 68 个公开跟踪文件逐字节校验；缺失、漂移、多余文件、源路径 junction 和脚本路径扫描有负向测试；cleanroom 冒烟复核包内载荷与打包白名单；CI 已接线但尚未远程运行 |
 | T17 | 真实 DSH 安装 + 技能注册通过 | `tools/pack-release.mjs`：`pnpm pack` 三包（llamacpp 0.1.0 712 KB/156 项、shim 0.1.0、suite 0.1.0，`workspace:*` 已展开为 0.1.0，无 install/prepare 脚本、无 `.dev-notes`/`dist`/`local`/`logs`）；隔离 `DSH_HOME`（0.2.1-alpha.1）`dsh plugin --profile web add file:*.tgz` 安装并把包加入 `dsh.profile.bundles`，`--dump-config` 显示 `llamacpp`/`local-llm-shim` 行；隔离 `USERPROFILE`+cwd 启动 `dsh --profile web`：面板「本地模型」可打开，`/` 技能目录出现 `llama-cpp-windows-deployment`（来自内置 provider，`skill/` 资源基底）；suite 单 tarball 离线安装需子包已发布/本地 override（已验证单包安装路径） |
+| T18 | 完成 | 双语 `plugin/README(.zh).md`、`DEVELOPING(.zh).md`、`MIGRATION(.zh).md`；`packages/llamacpp/PRIVACY.md` 按实现重写（附中文摘要）、shim `PRIVACY.md` 加中文摘要；`packages/llamacpp/README.md` 版本矩阵 skillVersion→v3.17.4；根 `SKILL.md` 版本区间 b10056–b13265 与 §10 SOP（插件载荷同步/测试打包/双语文档）；根 `README.md` 增加 plugin 入口；`CHANGELOG.md` v3.17.4；随包 `skill/` 三文件逐字节同步，`check-workspace` OK（W010 无本机绝对路径） |
 | T19 | 部分完成（第二轮：T11–T15 向导） | 第一轮（2026-12-14 上午）：手工从零部署 + 面板 8 视图 + 参数写入 + Router 推理，58.3 s 录屏。第二轮（2026-12-14 晚，另一台全新 VM）：只用向导 UI 完成 环境检测→下载安装 b13265→载荷→模型→生成 ini→Router→推理 `OK` 1.93 s→profile 追加；连续录屏 6:54 + 25 张截图 + JSON 证据；VM/VHDX/ISO/VMConnect/临时目录全部删除，D: 回收 25.29 GiB。仍缺 DSH 实际安装、GPU 冒烟与清理脚本化 |
 | T20 | 未开始 | — |
 
@@ -46,6 +47,7 @@ T11–T15 收尾（已提交）：向导视图在全新部署（无 `llama-serve
 从空目录到真实回答 `OK`（1.93 s / 73.56 tok/s），连续录屏 6:54、25 张截图；VM 与产物全部删除并核验。
 **仍未完成**：T20 宿主 GPU 冒烟；
 宿主机私人部署保持未改动。
+T18（已提交）：六份双语工作区文档 + 两份 PRIVACY 更新；根 `SKILL.md`/`README.md`/`CHANGELOG.md` 更新为 v3.17.4（llama.cpp 区间 b10056–b13265，SOP 增加插件载荷同步与发布校验），并同步到 `packages/llamacpp/skill/`；`check-workspace` 通过。
 T17（已提交）：`lib/skill-provider.js` 注册内置 `llama-cpp-windows-deployment` skill（`skills` 服务软依赖）；
 `tools/pack-release.mjs` 三包打包与白名单校验；隔离 DSH_HOME 真实安装 + DSH web 启动验证面板与技能目录。
 T14（已提交）：修复 cmd.exe `/c` 参数转义（否则带空格的 `vcvars64.bat` 路径无法执行）与 `cudaArchitecture('120')`；

@@ -64,7 +64,7 @@ tree with `dsh --profile web --dump-config`.
 
 | Dimension | Current value | Source |
 | --- | --- | --- |
-| `skillVersion` | v3.17.3 | root `SKILL.md` header |
+| `skillVersion` | v3.17.4 | root `SKILL.md` header |
 | `suiteVersion` | 0.1.0 (each of the three packages versions independently) | `packages/*/package.json` |
 | `payloadVersion` | hash of the shipped loader files (`.payload.json` records it at install time) | `lib/setup/payload.js` |
 | `launcherContract` | probed by `llama_hub.py --help` (`--param-plan`, `--router-params`, ...) | `lib/router-knobs.js` |

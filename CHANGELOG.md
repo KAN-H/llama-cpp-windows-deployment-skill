@@ -2,6 +2,25 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.17.4] - 2026-12-14
+
+> 主题：**DSH 插件套件 + 独立 Web UI 文档落地**。全部改动在公开仓库 `feat/dsh-plugin-suite` 分支上；
+> 本机私人部署与已部署技能副本未被触碰。
+
+### Added
+- **`plugin/` 工作区文档（中英双语）**：`README` / `DEVELOPING` / `MIGRATION` 的 `.md` 与 `.zh.md`
+  成对文件；`packages/llamacpp/PRIVACY.md` 重写为与实现一致（作业库、`metrics.jsonl`、`smoke.json`、
+  `install-record.json`、`router.json`、下载/构建/探测网络行为、凭据与删除方式），`local-llm-shim/PRIVACY.md` 增加中文摘要。
+- **独立技能 / DSH 插件 / 独立 Web UI 三条使用路径**写入 README 与 SKILL 维护 SOP。
+
+### Changed
+- **SKILL.md llama.cpp 版本区间**：`b10056 – b12977` → `b10056 – b13265`（实测 v1.1.1-dev / build 13220–13265）。
+- **SKILL.md §10 维护 SOP**：新增插件随包载荷同步（`plugin/packages/llamacpp/skill/` + `check-workspace`）、
+  测试/打包验证与双语文档更新步骤。
+
+### Fixed
+- 删除 `PRIVACY.md` 中已过时的“作业库与指标仅为原型、安装器未实现、独立启动不恢复作业”等描述。
+
 ## [v3.17.3] - 2026-12-13
 
 > 主题：**冷启动可用性 + 参数写入的并发安全**。全部改动在公开仓库

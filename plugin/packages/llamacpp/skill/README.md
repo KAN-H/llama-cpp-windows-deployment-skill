@@ -10,7 +10,8 @@
 
 | File | Description |
 |------|-------------|
-| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.17.2) |
+| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.17.4, llama.cpp b10056 – b13265) |
+| [`plugin/`](./plugin/README.md) | **DSH plugin suite & standalone Web UI** — panel, first-run wizard (download/build llama.cpp, payload, models, Router, smoke), jobs, metrics, bilingual UI; see [English](./plugin/README.md) / [中文](./plugin/README.zh.md) |
 | **[`references/INDEX.md`](./references/INDEX.md)** | **Quick index** — session logs / guides / assets, plus the **authoritative code-path table** |
 | [`references/assets/gemma4-menu-scripts.bat`](./references/assets/gemma4-menu-scripts.bat) | Full 10-option Gemma 4 launch menu (Q5/Q8, QAT, MTP, 26B-A4B) |
 | [`references/assets/qwen-scripts.bat`](./references/assets/qwen-scripts.bat) | Qwen 3-tier deployment scripts (bare / external draft / built-in MTP) |
@@ -53,6 +54,16 @@
 | [`scripts/tests/test_scan_shards.py`](./scripts/tests/test_scan_shards.py) | **Split-shard & profile gates** (10 cases) — `-00002-of-00002.gguf` must stay a shard and never become a second model; the `arch` hard gate must reject a sibling family's profile; bundled profiles must resolve without a local copy |
 | [`scripts/tests/test_mtp_graft.py`](./scripts/tests/test_mtp_graft.py) | Grafting gate tests — 17 cases (1 positive + 16 negative), sub-second, no real model needed |
 
+## 🧩 DSH Plugin & Standalone Web UI
+
+The same skill can be used three ways:
+
+- **Skill only** — copy the root payload (`SKILL.md`, `references/`, `scripts/`, ...) into your agent's skills directory as `llama-cpp-windows-deployment`.
+- **DSH plugin** — install the packed tarballs (`node plugin/tools/pack-release.mjs --out <dir>`, then `dsh plugin --profile web add file:<dir>/kan-h-dsh-llamacpp-0.1.0.tgz` and the shim tarball; or `@kan-h/dsh-llamacpp-suite` once published). The panel appears under "本地模型 / Local models" and the skill shows up in the session skill catalog.
+- **Standalone Web UI** — `node plugin/packages/llamacpp/bin/serve.mjs --root <launcherRoot> --allow-writes --allow-launch` and open the printed loopback URL.
+
+The first-run wizard covers environment detection, downloading the latest Windows llama.cpp release (or building from source), installing the launcher payload, importing a GGUF you provide, generating `models-config.ini`, starting the Router and running an inference smoke test. See [plugin/README.md](./plugin/README.md) (or [中文](./plugin/README.zh.md)), [DEVELOPING.md](./plugin/DEVELOPING.md) and [MIGRATION.md](./plugin/MIGRATION.md).
+
 ## 🎯 When to Use
 
 - Deploying `llama.cpp` as a service on Windows
@@ -69,7 +80,7 @@
 ## 🧰 Prerequisites
 
 - **Windows 10/11** (64-bit) with or without WSL2
-- **llama.cpp** precompiled package (`b10056 – b12977+`)
+- **llama.cpp** precompiled package (`b10056 – b13265+`)
 - **NVIDIA GPU** with driver ≥ 610.47 (for GPU offloading)
 - **GGUF models** — standard, QAT-UD, or MTP variants
 - **PowerShell + CMD** environment
