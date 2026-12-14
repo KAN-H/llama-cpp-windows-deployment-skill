@@ -94,15 +94,19 @@ python update_launchers.py --extract
 #   [OK] extracted start-CPU-Toolcall-Launcher.bat  (8)
 #   [OK] registry written: launcher-models.json
 
-# 4. 用真实磁盘内容校正参数（会写 preset-overrides.json）
-python update_launchers.py --derive-params
-
-# 5. 干跑，看它打算改什么
+# 4. 干跑：扫描 + 渲染差异。磁盘上有新模型时退出码 2，只列候选、不写文件（DEC-001）
 python update_launchers.py --check
 
-# 6. 应用
-python update_launchers.py --yes
+# 5. 确认新模型并应用：--accept-new 同意候选，--yes 跳过交互确认
+python update_launchers.py --accept-new --yes
+#   会写 preset-overrides.json / models-config.ini / 启动器，并生成 backup/
 ```
+
+> ⚠️ 第 4 步的 **exit 2 不是错误**：`--derive-params`、`--check`、以及**不带 `--accept-new`
+> 的 `--yes`** 遇到磁盘上的新模型都只打印候选并退出 2（"NEW model(s) found ... confirmation
+> required"），**不写任何文件**；带上 `--accept-new --yes` 才会落盘。
+> （2026-12-14 在干净 Windows 11 家庭版 VM 实测：前三条均 exit 2，`--accept-new --yes` exit 0 并生成
+> `models-config.ini`、`preset-overrides.json` 和更新后的 `start-CPU-Toolcall-Launcher.bat`。）
 
 > ⚠️ 第 2 步的**文件名必须精确匹配**，它们在源码里是常量：
 > `start-Gemma4-Launcher.bat` / `start-Qwen-Launcher.bat` / `start-CPU-Toolcall-Launcher.bat`。
