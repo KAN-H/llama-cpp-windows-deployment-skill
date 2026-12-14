@@ -39,6 +39,10 @@ export const ROUTE_SPECS = [
   { id: 'job-cancel', method: 'POST', path: '/api/dsh-llamacpp/jobs/:id/cancel', guard: 'action', handler: 'cancelJob' },
   { id: 'job-log', method: 'GET', path: '/api/dsh-llamacpp/jobs/:id/log', guard: 'read', handler: 'getJobLog' },
 
+  // ---- metrics (T08–T10): stored records, live probe and comparison ----
+  { id: 'metrics', method: 'GET', path: '/api/dsh-llamacpp/metrics', guard: 'read', handler: 'getMetrics' },
+  { id: 'metrics-compare', method: 'POST', path: '/api/dsh-llamacpp/metrics/compare', guard: 'action', handler: 'compareMetricsAction' },
+
   // ---- setup wizard (T11–T15): zero-to-ready on an empty machine ----
   { id: 'setup-state', method: 'GET', path: '/api/dsh-llamacpp/setup/state', guard: 'read', handler: 'getSetupState' },
   { id: 'setup-detect', method: 'POST', path: '/api/dsh-llamacpp/setup/detect', guard: 'action', handler: 'detectSetup' },

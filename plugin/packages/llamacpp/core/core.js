@@ -44,6 +44,12 @@ import { installPayload, probeLauncherContract } from '../lib/setup/payload.js';
 import { appendProfilePatch } from '../lib/setup/profile.js';
 import { runInferenceSmoke, startManagedRouter } from '../lib/setup/router.js';
 import { collectSetupState, readChatDir } from '../lib/setup/state.js';
+import {
+  buildMetricsRecord, collectLiveMetrics, probeSystemUsage,
+} from '../lib/metrics/collect.js';
+import { compareMetrics } from '../lib/metrics/compare.js';
+import { readOverridesTuning } from '../lib/metrics/overrides.js';
+import { createMetricsStore } from '../lib/metrics/store.js';
 
 const STATUS_CACHE_MS = 1500;
 
@@ -107,6 +113,12 @@ export function createCore(options = {}) {
     runInferenceSmoke,
     // i18n (T07)
     readLocale,
+    // metrics (T08–T10)
+    collectLiveMetrics,
+    probeSystemUsage,
+    buildMetricsRecord,
+    compareMetrics,
+    readOverridesTuning,
     ...given,
   };
 
@@ -999,6 +1011,109 @@ export function createCore(options = {}) {
     return result;
   });
 
+  // ------------------------------------------------------------- metrics (T08–T10)
+
+  let metricsStore = null;
+
+  function ensureMetrics() {
+    if (!metricsStore) metricsStore = createMetricsStore({ file: path.join(userDataDir(), 'metrics.jsonl') });
+    return metricsStore;
+  }
+
+  let hwPromise = null;
+
+  function hwInfo() {
+    if (!hwPromise) {
+      hwPromise = Promise.resolve()
+        .then(() => deps.detectEnvironment({ launcherRoot: root(), ports: {} }))
+        .catch(() => null);
+    }
+    return hwPromise;
+  }
+
+  /** After a real smoke request: collect the live picture and store one record. */
+  async function recordSmokeMetrics(result, payload) {
+    try {
+      const base = typeof payload.routerBase === 'string' && payload.routerBase.trim()
+        ? payload.routerBase.trim().replace(/\/+$/, '')
+        : cfg.routerBase;
+      const key = await resolveRouterKey();
+      const live = await deps.collectLiveMetrics({ routerBase: base, apiKey: key.value, timeoutMs: 4000 });
+      const system = await deps.probeSystemUsage({ timeoutMs: 4000 });
+      if (system) live.system = system;
+      const hw = await hwInfo();
+      let overrides = null;
+      if (root()) {
+        overrides = deps.readOverridesTuning({
+          launcherRoot: root(),
+          model: result.model,
+          nCpuMoe: live && live.params ? live.params['n-cpu-moe'] : null,
+        });
+      }
+      const record = deps.buildMetricsRecord({
+        live,
+        timings: result.timings,
+        usage: result.usage,
+        model: result.model,
+        hw: hw || null,
+        overrides,
+        source: payload.source,
+        note: payload.note,
+        negative: payload.negative === true,
+      });
+      const stored = ensureMetrics().append(record);
+      return { ok: true, record: stored.record, bytes: stored.bytes };
+    } catch (error) {
+      log(`metrics record failed error=${String(error?.message ?? error)}`);
+      return { ok: false, error: String(error?.message ?? error) };
+    }
+  }
+
+  const getMetrics = (input) => safe(async () => {
+    const query = input && typeof input === 'object' ? input.query : null;
+    const modelRaw = queryValue(query, 'model');
+    const model = modelRaw ? String(modelRaw) : '';
+    const rawLimit = Number(queryValue(query, 'limit'));
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.trunc(rawLimit), 2000) : 200;
+    const store = ensureMetrics();
+    const records = store.list({ model: model || undefined, limit });
+    const summary = store.summary();
+    const key = await resolveRouterKey();
+    const live = await deps.collectLiveMetrics({ routerBase: cfg.routerBase, apiKey: key.value, timeoutMs: 3000 });
+    let overrides = null;
+    if (root()) {
+      const activeModel = (live && live.props && live.props.model_alias)
+        || (live && live.model && live.model.activeId)
+        || model
+        || null;
+      const nCpuMoe = live && live.params && live.params['n-cpu-moe'] !== undefined ? live.params['n-cpu-moe'] : null;
+      const found = deps.readOverridesTuning({ launcherRoot: root(), model: activeModel, nCpuMoe });
+      if (found && found.ok === true && found.found === true) {
+        overrides = { measured: found.measured, matchedTps: found.matchedTps };
+      }
+    }
+    return {
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      live: { ...live, overrides },
+      records,
+      summary,
+    };
+  });
+
+  const compareMetricsAction = (input) => safe(async () => {
+    const payload = input && typeof input === 'object' ? input : {};
+    const view = payload.view === undefined || payload.view === null || payload.view === '' ? 'params' : String(payload.view);
+    if (!['params', 'model', 'build'].includes(view)) {
+      return { ok: false, code: 'bad_request', error: 'view must be params | model | build' };
+    }
+    const model = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : undefined;
+    const records = ensureMetrics().list({ model: view === 'model' ? undefined : model, limit: 5000 });
+    const result = deps.compareMetrics(records, { view, model, aKey: payload.aKey, bKey: payload.bKey });
+    log(`metrics compare view=${view} ok=${result.ok}`);
+    return result;
+  });
+
   const getI18n = (input) => safe(async () => {
     const params = input && typeof input === 'object' && input.params && typeof input.params === 'object' ? input.params : {};
     const raw = params.lang !== undefined ? params.lang : (input && typeof input === 'object' ? input.lang : '');
@@ -1029,6 +1144,17 @@ export function createCore(options = {}) {
         elapsedMs: result.elapsedMs ?? null,
         at: new Date().toISOString(),
       });
+      const recorded = await recordSmokeMetrics(result, payload);
+      const metrics = recorded.ok
+        ? {
+          recorded: true,
+          ts: recorded.record.ts,
+          model: recorded.record.model,
+          paramsHash: recorded.record.paramsHash,
+          values: recorded.record.metrics,
+        }
+        : { recorded: false, error: recorded.error };
+      return { ...result, metrics };
     }
     return result;
   });
@@ -1075,6 +1201,8 @@ export function createCore(options = {}) {
       startRouter,
       runSmokeTest,
       getI18n,
+      getMetrics,
+      compareMetricsAction,
     },
   };
 }

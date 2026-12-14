@@ -758,6 +758,13 @@ test('smoke needs allowLaunch, passes the API key through and records success', 
       seen.push(options);
       return { ok: true, model: 'Q1 Qwen2.5-5B-32K', reply: 'OK', usage: {}, timings: {}, elapsedMs: 12 };
     },
+    detectEnvironment: async () => ({ gpu: null, cpu: { model: 'test-cpu' }, memoryGiB: 16 }),
+    collectLiveMetrics: async () => ({
+      ok: true, unavailable: false, at: 'T', sources: { props: false, models: false, metrics: false },
+      props: null, model: null, params: null, prometheus: null, errors: {},
+    }),
+    probeSystemUsage: async () => ({ ok: true, vramMiB: null, commitGiB: null, errors: {} }),
+    readOverridesTuning: () => ({ ok: true, found: false, measured: [], matchedTps: null }),
   };
   const off = createCore({ config: { launcherRoot: root, userDataDir: dataDir, allowLaunch: false }, services });
   const refused = await off.handlers.runSmokeTest({});

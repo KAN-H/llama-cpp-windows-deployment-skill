@@ -44,6 +44,8 @@ test('the registry appends the jobs and setup routes without touching the legacy
     ['job-get', 'GET', '/api/dsh-llamacpp/jobs/:id'],
     ['job-cancel', 'POST', '/api/dsh-llamacpp/jobs/:id/cancel'],
     ['job-log', 'GET', '/api/dsh-llamacpp/jobs/:id/log'],
+    ['metrics', 'GET', '/api/dsh-llamacpp/metrics'],
+    ['metrics-compare', 'POST', '/api/dsh-llamacpp/metrics/compare'],
     ['setup-state', 'GET', '/api/dsh-llamacpp/setup/state'],
     ['setup-detect', 'POST', '/api/dsh-llamacpp/setup/detect'],
     ['setup-install-llamacpp', 'POST', '/api/dsh-llamacpp/setup/install-llamacpp'],
@@ -55,7 +57,7 @@ test('the registry appends the jobs and setup routes without touching the legacy
     ['setup-smoke', 'POST', '/api/dsh-llamacpp/setup/smoke'],
     ['i18n', 'GET', '/api/dsh-llamacpp/setup/i18n/:lang'],
   ]);
-  assert.equal(ROUTE_SPECS.length, 34);
+  assert.equal(ROUTE_SPECS.length, 36);
 });
 
 test('route ids and method+path pairs are unique', () => {

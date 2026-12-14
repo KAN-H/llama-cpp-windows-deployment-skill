@@ -62,6 +62,28 @@ Writes require `allowLauncherWrites`; Router start and smoke require
 `allowLaunch`. User data defaults to `<launcherRoot>/.llamacpp-panel`
 (`--data-dir <dir>` overrides it in standalone mode).
 
+## Metrics
+
+- `GET /api/dsh-llamacpp/metrics` — returns stored records (newest first), the
+  JSONL summary (counts per model, byte size, cumulative rollup) and a live
+  probe of `/props`, `/v1/models` (model status + args) and `/metrics`
+  (Prometheus, `llamacpp:` / `llama_server_` prefixes). When the Router is
+  unreachable the route still answers 200 with `live.unavailable: true`.
+- `POST /api/dsh-llamacpp/metrics/compare` — `{ view: "params" | "model" |
+  "build", model?, aKey?, bKey? }`; default view compares the two newest
+  param sets (`paramsHash`) of the same model. Each diff carries `a`, `b`,
+  `delta`, `pct`, `direction`, `better` and `regressed`; a metric missing on
+  one side is listed in `pair.missing` with the side named and `delta: null`.
+  Regressions (or records marked `negative`) set `negative: true` and
+  `pair.flags`.
+- A successful `POST /setup/smoke` records one entry in
+  `<userData>/metrics.jsonl`: response `timings` (decode / prefill / draft
+  acceptance), `nvidia-smi` VRAM and Windows commit size of
+  `llama-server.exe`, canonical `paramsHash`, hardware, and a read-only link
+  to `preset-overrides.json` → `tuning.measured` (that file is never
+  modified). Rotation keeps at most 200 records per model and 20 MB in total,
+  drops the oldest records and leaves one cumulative `rollup` line.
+
 ## Existing management surface
 
 These endpoints require a compatible launcher and have not yet been verified
