@@ -49,6 +49,26 @@ node tools/pack-release.mjs --out <dir>
 （Windows 上 `node --test <目录>` 会被当成文件路径）：
 `node --test (Get-ChildItem lib\metrics\*.test.js).FullName`。
 
+### 验收工具
+
+- `node tools/gpu-smoke.mjs --llama-server <llama-server.exe> --model <file.gguf>
+  --port 18099 --guard-url <health-url> --report <out.json>` —— 隔离 GPU 冒烟：
+  在非部署端口与一次性工作目录启动自己的 server，剥离全部 `LLAMA_*` 环境变量
+  （用户级 `LLAMA_API_KEY` 会意外开启鉴权），发一条短对话请求，用
+  `lib/metrics/collect.js` 采集 `/metrics` 与 `/props`，只停自己的 PID，核验显存回落、
+  端口释放、守护 URL 前后一致，并删除工作目录。绝不改动模型文件。
+- `node tools/acceptance/wizard-e2e.mjs --root <新目录> --model <file.gguf>
+  [--import-llama <binDir> | --download-llamacpp] --port 18099 --router-port 18082
+  --report <out.json> [--cleanup-root]` —— 通过向导 HTTP API 驱动独立后端
+  （state → detect → llama.cpp 安装/构建 → 载荷 → 模型导入 → apply-update 作业 →
+  启动 Router → 推理冒烟 → 状态文件 → 停 Router → 可选清理）。干净 VM 用
+  `--download-llamacpp`（继承 `LLAMACPP_GH_MIRROR`），离线验证用 `--import-llama`。
+- `node tools/acceptance/verify-cleanup.mjs --absent <路径>... --before-free <字节>
+  --after-free <字节> --min-reclaim <大小> --json <out.json>` —— 证明路径已消失且回收了
+  磁盘空间；自身不删除任何文件。
+- `tools/acceptance/report-template.md` —— 每次验收的报告模板：通过/失败/未验证分桶、
+  证据清单、清理核验、私人环境未受影响检查。
+
 ### 门禁检查什么
 
 - **W010**：随包文本（`plugin/` 下所有文本扩展名，排除 `.dev-notes`、`node_modules`、`dist`）

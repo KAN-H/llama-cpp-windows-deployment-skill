@@ -50,6 +50,30 @@ Single package tests run from `packages/llamacpp/` with `node --test`; to
 target files, pass absolute paths (on Windows `node --test <dir>` is treated
 as a file path): `node --test (Get-ChildItem lib\metrics\*.test.js).FullName`.
 
+### Acceptance tools
+
+- `node tools/gpu-smoke.mjs --llama-server <llama-server.exe> --model <file.gguf>
+  --port 18099 --guard-url <health-url> --report <out.json>` — isolated GPU
+  smoke: starts its own server on a non-deployment port in a throwaway
+  workdir, strips `LLAMA_*` variables (a user-level `LLAMA_API_KEY` would
+  otherwise enable auth), sends one short chat request, collects `/metrics`
+  and `/props` through `lib/metrics/collect.js`, stops only its own PID,
+  checks VRAM release and port closure, verifies guard URLs are unchanged and
+  deletes the workdir. Never touches the model file.
+- `node tools/acceptance/wizard-e2e.mjs --root <fresh dir> --model <file.gguf>
+  [--import-llama <binDir> | --download-llamacpp] --port 18099 --router-port 18082
+  --report <out.json> [--cleanup-root]` — drives the standalone backend through
+  the wizard HTTP API (state → detect → llama.cpp install/build → payload →
+  model import → apply-update job → start-router → smoke → state files →
+  service/stop → optional cleanup). Use `--download-llamacpp` in a clean VM
+  (honours `LLAMACPP_GH_MIRROR`) or `--import-llama` for an offline check.
+- `node tools/acceptance/verify-cleanup.mjs --absent <path>... --before-free
+  <bytes> --after-free <bytes> --min-reclaim <size> --json <out.json>` — proves
+  paths are gone and disk space was reclaimed; never deletes anything.
+- `tools/acceptance/report-template.md` — per-run acceptance report with
+  PASS / FAIL / UNVERIFIED buckets, evidence index, cleanup verification and
+  private-environment non-interference checks.
+
 ### What the gates enforce
 
 - **W010**: shipped files (all text extensions under `plugin/`, excluding

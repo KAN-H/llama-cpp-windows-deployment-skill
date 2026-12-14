@@ -26,8 +26,8 @@
 | T16 | 本地通过 | 68 个公开跟踪文件逐字节校验；缺失、漂移、多余文件、源路径 junction 和脚本路径扫描有负向测试；cleanroom 冒烟复核包内载荷与打包白名单；CI 已接线但尚未远程运行 |
 | T17 | 真实 DSH 安装 + 技能注册通过 | `tools/pack-release.mjs`：`pnpm pack` 三包（llamacpp 0.1.0 712 KB/156 项、shim 0.1.0、suite 0.1.0，`workspace:*` 已展开为 0.1.0，无 install/prepare 脚本、无 `.dev-notes`/`dist`/`local`/`logs`）；隔离 `DSH_HOME`（0.2.1-alpha.1）`dsh plugin --profile web add file:*.tgz` 安装并把包加入 `dsh.profile.bundles`，`--dump-config` 显示 `llamacpp`/`local-llm-shim` 行；隔离 `USERPROFILE`+cwd 启动 `dsh --profile web`：面板「本地模型」可打开，`/` 技能目录出现 `llama-cpp-windows-deployment`（来自内置 provider，`skill/` 资源基底）；suite 单 tarball 离线安装需子包已发布/本地 override（已验证单包安装路径） |
 | T18 | 完成 | 双语 `plugin/README(.zh).md`、`DEVELOPING(.zh).md`、`MIGRATION(.zh).md`；`packages/llamacpp/PRIVACY.md` 按实现重写（附中文摘要）、shim `PRIVACY.md` 加中文摘要；`packages/llamacpp/README.md` 版本矩阵 skillVersion→v3.17.4；根 `SKILL.md` 版本区间 b10056–b13265 与 §10 SOP（插件载荷同步/测试打包/双语文档）；根 `README.md` 增加 plugin 入口；`CHANGELOG.md` v3.17.4；随包 `skill/` 三文件逐字节同步，`check-workspace` OK（W010 无本机绝对路径） |
-| T19 | 部分完成（第二轮：T11–T15 向导） | 第一轮（2026-12-14 上午）：手工从零部署 + 面板 8 视图 + 参数写入 + Router 推理，58.3 s 录屏。第二轮（2026-12-14 晚，另一台全新 VM）：只用向导 UI 完成 环境检测→下载安装 b13265→载荷→模型→生成 ini→Router→推理 `OK` 1.93 s→profile 追加；连续录屏 6:54 + 25 张截图 + JSON 证据；VM/VHDX/ISO/VMConnect/临时目录全部删除，D: 回收 25.29 GiB。仍缺 DSH 实际安装、GPU 冒烟与清理脚本化 |
-| T20 | 未开始 | — |
+| T19 | 部分完成（脚本就绪 + 宿主自动化回归通过；待最终 VM 验收） | 验收脚本：`tools/acceptance/{wizard-e2e,verify-cleanup}.mjs` + `report-template.md`（DEVELOPING 双语文档已说明）。宿主自动化回归 `wizard-e2e --import-llama <t14 构建产物>`：PASS 10.8 s —— 初始 nextStep=install-llamacpp → 检测推荐 cuda → 导入 9 个 CUDA 二进制 → 载荷预检/安装 → 模型预检并复制 2 文件 → apply-update 生成 `models-config.ini` → Router 18082 启动 → 推理 `OK` 3.6 s / 62.9 tok/s → `smoke.json` + `metrics.jsonl` 落盘 → `service/stop` → `--cleanup-root` 删除根与数据目录并核验不存在（`files/t19/wizard-e2e-host.json`）。第一轮（手工）、第二轮（全新 VM 仅用向导 UI：下载 b13265→…→推理 `OK`→profile 追加；6:54 录屏 + 25 截图；旧策略下已删 VM，D: 回收 25.29 GiB）。待最终 QA VM 按新策略（保留 VM，仅清 VM 内测试软件/项目）复验 |
+| T20 | 完成（宿主 CUDA 真机） | `tools/gpu-smoke.mjs` PASS（`files/t20/gpu-smoke.json`）：t14 CUDA 构建 `D:\llamacpp-t14-root\llama-server.exe` + 只读 gemma-4-E4B-it-qat GGUF，端口 18099；启动 2.7 s，回复 `OK` 83 ms，decode 65.98 tok/s / prefill 367.99 tok/s；显存 154 → 3077 → 154 MiB（增量 2923 MiB 已回落）；自有 PID 5900 消失、端口关闭；私有 8082/8090 `/health` 前后均 200；`collectLiveMetrics` 与 `buildMetricsRecord` 实机通过；工作目录删除。发现并修复：用户级 `LLAMA_API_KEY` 会让 test server 返回 401，脚本对子进程剥离全部 `LLAMA_*` 环境变量 |
 
 最近的完整离线回归（T11–T15 + VM 补丁后）：主包 **254/254**、shim **6/6**、suite **1/1** 通过。
 清洁室冒烟（`pnpm smoke`，从 `npm pack` 产物起）：**36/36**，覆盖冷启动、`--extract`
@@ -45,7 +45,11 @@ T11–T15 收尾（已提交）：向导视图在全新部署（无 `llama-serve
 `apply-update` 作业先 `--extract --chat <chatDir>` 引导注册表再更新；`LLAMACPP_GH_MIRROR` 可选镜像。
 第二轮 VM 实测（`files/t11t15/vm-acceptance-t11-t15-20261214.md`）：全新 Win11 25H2 VM 只用向导 UI
 从空目录到真实回答 `OK`（1.93 s / 73.56 tok/s），连续录屏 6:54、25 张截图；VM 与产物全部删除并核验。
-**仍未完成**：T20 宿主 GPU 冒烟；
+T20（已提交）：`tools/gpu-smoke.mjs` 隔离 GPU 冒烟在宿主 RTX 5060 Ti 上 PASS（回复 OK、65.98 tok/s、
+显存 3077→154 MiB 回落、端口释放、私有 8082/8090 不受影响、指标采集/记录实机通过）。
+T19（已提交脚本）：`tools/acceptance/{wizard-e2e,verify-cleanup}.mjs` 与 `report-template.md`；
+宿主 `wizard-e2e` 全流程 PASS 并自清理（10.8 s，含 4.8 GB 模型复制与删除）。
+**仍未完成**：最终 QA VM 验收（按新策略保留 VM、只清 VM 内测试软件与项目）；
 宿主机私人部署保持未改动。
 T18（已提交）：六份双语工作区文档 + 两份 PRIVACY 更新；根 `SKILL.md`/`README.md`/`CHANGELOG.md` 更新为 v3.17.4（llama.cpp 区间 b10056–b13265，SOP 增加插件载荷同步与发布校验），并同步到 `packages/llamacpp/skill/`；`check-workspace` 通过。
 T17（已提交）：`lib/skill-provider.js` 注册内置 `llama-cpp-windows-deployment` skill（`skills` 服务软依赖）；
