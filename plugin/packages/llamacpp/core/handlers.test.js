@@ -575,7 +575,7 @@ test('build-llamacpp validates its source and records imported builds', async (t
   assert.equal(record.version, 'version: fixture');
 });
 
-test('apply-update runs the launcher with --accept-new and surfaces exit 2 as needs_confirm', async (t) => {
+test('apply-update bootstraps a fresh deployment with --extract, then runs --accept-new with --chat', async (t) => {
   const { root, dataDir } = tempWorkspace(t);
   const calls = [];
   const core = createCore({
@@ -583,7 +583,9 @@ test('apply-update runs the launcher with --accept-new and surfaces exit 2 as ne
     services: {
       runHubCommand: async (options) => {
         calls.push(options);
-        return { ok: true, exitCode: 0, timedOut: false, elapsedMs: 5, truncated: false, text: 'wrote models-config.ini\n', charCount: 26 };
+        return options.args.includes('--extract')
+          ? { ok: true, exitCode: 0, timedOut: false, elapsedMs: 5, truncated: false, text: 'registry written\n', charCount: 17 }
+          : { ok: true, exitCode: 0, timedOut: false, elapsedMs: 5, truncated: false, text: 'wrote models-config.ini\n', charCount: 26 };
       },
     },
   });
@@ -591,9 +593,38 @@ test('apply-update runs the launcher with --accept-new and surfaces exit 2 as ne
   assert.equal(submitted.ok, true);
   const done = await waitJob(core, submitted.job.id);
   assert.equal(done.job.state, 'succeeded');
-  assert.deepEqual(calls[0].args, ['--fix-moe', '--accept-new', '--yes']);
+  assert.equal(done.job.result.extracted, true);
+  assert.equal(done.job.result.chatDir, path.join(root, 'models'));
+  assert.deepEqual(calls.map((call) => call.args), [
+    ['--extract', '--chat', path.join(root, 'models')],
+    ['--fix-moe', '--accept-new', '--yes', '--chat', path.join(root, 'models')],
+  ]);
   assert.equal(calls[0].root, root);
   assert.match(done.job.result.tail, /models-config\.ini/);
+});
+
+test('apply-update skips --extract when the registry already defines launchers and surfaces exit 2', async (t) => {
+  const { root, dataDir } = tempWorkspace(t);
+  fs.mkdirSync(path.join(root, 'launcher'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'launcher', 'launcher-models.json'),
+    JSON.stringify({ chat_dir: path.join(root, 'custom-models'), launchers: { cpu: {} } }));
+
+  const calls = [];
+  const ok = createCore({
+    config: { launcherRoot: root, userDataDir: dataDir, allowLauncherWrites: true },
+    services: {
+      runHubCommand: async (options) => {
+        calls.push(options);
+        return { ok: true, exitCode: 0, timedOut: false, elapsedMs: 5, truncated: false, text: 'updated\n', charCount: 8 };
+      },
+    },
+  });
+  const first = await waitJob(ok, (await ok.handlers.submitJob({ kind: 'apply-update' })).job.id);
+  assert.equal(first.job.state, 'succeeded');
+  assert.equal(first.job.result.extracted, false);
+  assert.deepEqual(calls.map((call) => call.args), [
+    ['--fix-moe', '--accept-new', '--yes', '--chat', path.join(root, 'custom-models')],
+  ]);
 
   const needsConfirm = createCore({
     config: { launcherRoot: root, userDataDir: dataDir, allowLauncherWrites: true },

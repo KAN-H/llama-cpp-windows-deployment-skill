@@ -710,29 +710,53 @@ export function createCore(options = {}) {
         return result;
       },
       'apply-update': async ({ progress, log: jobLog }) => {
-        progress({ phase: 'update', pct: 20 });
-        const result = await deps.runHubCommand({
-          root: root(),
+        const r = root();
+        const chatDir = deps.readChatDir(r);
+        const runStep = (args) => deps.runHubCommand({
+          root: r,
           entryScript: cfg.entryScript,
           pythonPath: cfg.pythonPath,
-          args: APPLY_UPDATE_ARGS,
+          args,
           timeoutMs: Math.max(cfg.timeoutMs, 180000),
           maxOutputChars: Math.max(cfg.maxOutputChars, 60000),
         });
-        const lines = String(result.text || '').split(/\r?\n/).filter((line) => line.trim());
-        for (const line of lines.slice(-40)) jobLog(line);
-        if (!result.ok) {
-          const failure = new Error(`更新启动器 / 生成 models-config.ini 失败（exit ${result.exitCode ?? 'null'}）：${lines[0] || result.error || '无输出'}`);
+        const fail = (what, result, lines) => {
+          const failure = new Error(`${what}失败（exit ${result.exitCode ?? 'null'}）：${lines[0] || result.error || '无输出'}`);
           failure.code = result.exitCode === 2 ? 'needs_confirm' : 'apply_update_failed';
           failure.hint = result.exitCode === 2
-            ? '启动器要求确认新模型（DEC-001）：去菜单窗口确认参数画像，或补 model-profiles.json 后重试。'
-            : '查看作业日志最后几行（常见：模型目录权限、载荷不是最新版）。';
+            ? '启动器要求确认新模型或缺少模型目录（DEC-001）：确认已导入模型、--chat 指向模型目录后重试。'
+            : '查看作业日志最后几行（常见：模型目录权限、载荷不是最新版、缺少启动器模板）。';
           failure.detail = { exitCode: result.exitCode, tail: lines.slice(-15).join('\n') };
           throw failure;
+        };
+
+        // A fresh deployment has no registry yet: --extract turns the shipped
+        // launcher templates into launcher-models.json (and remembers chat_dir).
+        const registry = path.join(r, 'launcher', 'launcher-models.json');
+        let needsExtract = true;
+        try {
+          const parsed = JSON.parse(fs.readFileSync(registry, 'utf8'));
+          needsExtract = !(parsed && parsed.launchers && Object.keys(parsed.launchers).length > 0);
+        } catch { needsExtract = true; }
+        if (needsExtract) {
+          progress({ phase: 'extract', pct: 10, detail: 'bootstrap launcher-models.json' });
+          const extracted = await runStep(['--extract', '--chat', chatDir]);
+          const extractLines = String(extracted.text || '').split(/\r?\n/).filter((line) => line.trim());
+          for (const line of extractLines.slice(-20)) jobLog(line);
+          if (!extracted.ok) fail('引导启动器注册表（--extract）', extracted, extractLines);
         }
+
+        progress({ phase: 'update', pct: 40 });
+        const result = await runStep([...APPLY_UPDATE_ARGS, '--chat', chatDir]);
+        const lines = String(result.text || '').split(/\r?\n/).filter((line) => line.trim());
+        for (const line of lines.slice(-40)) jobLog(line);
+        if (!result.ok) fail('更新启动器 / 生成 models-config.ini ', result, lines);
         progress({ phase: 'done', pct: 99 });
         cache = { at: 0, payload: null };
-        return { ok: true, exitCode: result.exitCode, elapsedMs: result.elapsedMs, tail: lines.slice(-15).join('\n') };
+        return {
+          ok: true, exitCode: result.exitCode, elapsedMs: result.elapsedMs,
+          extracted: needsExtract, chatDir, tail: lines.slice(-15).join('\n'),
+        };
       },
     };
     jobs = createJobRunner({ store, handlers: jobHandlers });
