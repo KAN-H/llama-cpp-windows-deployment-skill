@@ -22,7 +22,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveLauncherRoot, runHubCommand } from './launcher.js';
+import { incompatibleLauncherOption, resolveLauncherRoot, runHubCommand } from './launcher.js';
 
 /** models-config.bat 相对启动器根的位置（与 llama_hub.py 的 ROUTER_BAT 一致）。 */
 const ROUTER_BAT_REL = path.join('launcher', 'models-config.bat');
@@ -82,6 +82,12 @@ async function runRouterCommand(cfg, args) {
   if (result.error) {
     return { ok: false, data: null, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text, error: result.error };
   }
+  const contractError = incompatibleLauncherOption(result, [
+    '--router-params', '--router-plan', '--router-set', '--json', '--yes',
+  ]);
+  if (contractError) {
+    return { ok: false, data: null, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text, ...contractError };
+  }
   if (!data) {
     return {
       ok: false, data: null, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text,
@@ -101,8 +107,9 @@ export async function readRouterKnobs(cfg) {
   if (!run.ok) {
     return {
       ok: false,
-      code: run.data?.error?.code || 'command_failed',
+      code: run.code || run.data?.error?.code || 'command_failed',
       error: run.data?.error?.message || run.error || '读不到 Router 级参数',
+      hint: run.hint || run.data?.error?.hint || null,
       elapsedMs: run.elapsedMs,
     };
   }
@@ -137,8 +144,8 @@ export async function planRouterKnob(cfg, input) {
     return {
       ok: false,
       error: error?.message || run.error || '预检失败',
-      code: error?.code || 'command_failed',
-      hint: error?.hint || null,
+      code: run.code || error?.code || 'command_failed',
+      hint: run.hint || error?.hint || null,
       key,
       value: raw,
       data: run.data,
@@ -210,8 +217,8 @@ export async function applyRouterKnob(cfg, input) {
     return {
       ok: false,
       error: error?.message || run.error || '写入失败',
-      code: error?.code || 'command_failed',
-      hint: error?.hint || null,
+      code: run.code || error?.code || 'command_failed',
+      hint: run.hint || error?.hint || null,
       data: run.data,
       elapsedMs: run.elapsedMs,
       exitCode: run.exitCode,
