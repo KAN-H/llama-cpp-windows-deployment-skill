@@ -20,6 +20,9 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
 
 ### Fixed
 - 删除 `PRIVACY.md` 中已过时的“作业库与指标仅为原型、安装器未实现、独立启动不恢复作业”等描述。
+- **面板视图切换刷新数据**：向导完成后首次进入「模型 / 服务 / 文档 / 日志」不再显示应用启动时的旧错误或空数据
+  —— 进入 `models`/`params` 重新拉取 `params-json`，`services` 刷新 Router 模型/端口归属/启动菜单，
+  `logs`/`docs` 刷新日志与 inventory，`overview` 刷新状态与 Router 模型；由干净 VM 实测发现并复验。
 
 ## [v3.17.3] - 2026-12-13
 

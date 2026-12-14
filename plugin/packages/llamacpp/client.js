@@ -3604,6 +3604,27 @@ window.__ModuleLoader__.load({
         loadOwners();
       }, []);
 
+      // Data loaded before the first-run wizard finishes is stale by the time
+      // the user opens another view, so refresh what each view reads on arrival.
+      React.useEffect(function () {
+        if (view === 'overview' || view === 'services') {
+          refreshStatus();
+          loadRouterModels();
+          if (view === 'services') {
+            loadOwners();
+            loadLaunchMenu();
+          }
+        } else if (view === 'models' || view === 'params') {
+          loadParams(true);
+        } else if (view === 'docs') {
+          loadInventory();
+        } else if (view === 'logs') {
+          loadLogs();
+        } else if (view === 'setup') {
+          loadSetup();
+        }
+      }, [view]);
+
       function caps() { return (status && status.capabilities) || {}; }
 
       function isArmed(action) { return Boolean(confirm && confirm.action === action); }
