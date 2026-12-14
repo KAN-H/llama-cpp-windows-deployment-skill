@@ -50,6 +50,7 @@ window.__ModuleLoader__.load({
 
     var NAV = [
       { id: 'overview', label: '概览', icon: 'gauge' },
+      { id: 'setup', label: '向导', icon: 'play' },
       { id: 'services', label: '服务', icon: 'server' },
       { id: 'models', label: '模型', icon: 'cube' },
       { id: 'params', label: '参数', icon: 'sliders' },
@@ -2305,7 +2306,7 @@ window.__ModuleLoader__.load({
 
         h(Card, {
           title: '数据路由自检',
-          tip: '逐条打一遍 19 条路由：✓/✗ + HTTP + 耗时 + 错误首行。面板"读不出来"时先看这里。',
+          tip: '逐条打一遍主要路由（含向导与作业）：✓/✗ + HTTP + 耗时 + 错误首行。面板"读不出来"时先看这里。',
           right: h(Btn, { label: running ? '自检中…' : '开始自检', tone: 'primary', disabled: running, onClick: runSelfCheck }),
         },
           !checks
@@ -2382,6 +2383,724 @@ window.__ModuleLoader__.load({
             })))));
     }
 
+
+    // ---------------------------------------------------------------- 首启向导（T15）
+
+    function setupJobLabel(kind) {
+      if (kind === 'download-llamacpp') return '下载安装 llama.cpp';
+      if (kind === 'build-llamacpp') return '构建 / 导入 llama.cpp';
+      if (kind === 'install-payload') return '安装启动器载荷';
+      return kind ? String(kind) : '作业';
+    }
+
+    function setupJobTone(state) {
+      if (state === 'succeeded') return 'ok';
+      if (state === 'failed') return 'bad';
+      if (state === 'cancelled') return 'warn';
+      return 'warn';
+    }
+
+    /**
+     * 向导视图：把 setup/* 与 jobs/* 串成「新机器从零到可用」的一条线。
+     * 只做 fetch + 展示；所有校验、写入、权限门都在服务端（core/adapters）。
+     */
+    function ViewSetup(props) {
+      var app = props.app;
+      var setup = app.setup;
+      var caps = app.caps();
+      var writeOn = Boolean(caps.allowLauncherWrites);
+      var launchOn = Boolean(caps.allowLaunch);
+
+      var busyState = React.useState('');
+      var busy = busyState[0];
+      var setBusy = busyState[1];
+      var msgState = React.useState(null);
+      var message = msgState[0];
+      var setMessage = msgState[1];
+      var detectState = React.useState(null);
+      var detectResult = detectState[0];
+      var setDetectResult = detectState[1];
+      var jobState = React.useState(null);
+      var job = jobState[0];
+      var setJob = jobState[1];
+      var jobIdState = React.useState('');
+      var activeJobId = jobIdState[0];
+      var setActiveJobId = jobIdState[1];
+      var jobLogState = React.useState([]);
+      var jobLog = jobLogState[0];
+      var setJobLog = jobLogState[1];
+      var payloadPlanState = React.useState(null);
+      var payloadPlan = payloadPlanState[0];
+      var setPayloadPlan = payloadPlanState[1];
+      var sourceState = React.useState('');
+      var source = sourceState[0];
+      var setSource = sourceState[1];
+      var modelPlanState = React.useState(null);
+      var modelPlan = modelPlanState[0];
+      var setModelPlan = modelPlanState[1];
+      var modelResultState = React.useState(null);
+      var modelResult = modelResultState[0];
+      var setModelResult = modelResultState[1];
+      var variantState = React.useState('auto');
+      var variant = variantState[0];
+      var setVariant = variantState[1];
+      var buildNoState = React.useState('');
+      var buildNo = buildNoState[0];
+      var setBuildNo = buildNoState[1];
+      var sourceDirState = React.useState('');
+      var sourceDir = sourceDirState[0];
+      var setSourceDir = sourceDirState[1];
+      var importFromState = React.useState('');
+      var importFrom = importFromState[0];
+      var setImportFrom = importFromState[1];
+      var routerResultState = React.useState(null);
+      var routerResult = routerResultState[0];
+      var setRouterResult = routerResultState[1];
+      var smokeResultState = React.useState(null);
+      var smokeResult = smokeResultState[0];
+      var setSmokeResult = smokeResultState[1];
+      var profilePathState = React.useState('');
+      var profilePath = profilePathState[0];
+      var setProfilePath = profilePathState[1];
+      var profilePlanState = React.useState(null);
+      var profilePlan = profilePlanState[0];
+      var setProfilePlan = profilePlanState[1];
+      var profileResultState = React.useState(null);
+      var profileResult = profileResultState[0];
+      var setProfileResult = profileResultState[1];
+
+      // 轮询活动作业：900ms 一次；到终态后拉一次日志并刷新部署状态。
+      React.useEffect(function () {
+        if (!activeJobId) return undefined;
+        var stopped = false;
+        var finishedId = activeJobId;
+        function tick() {
+          apiGetSoft('/api/dsh-llamacpp/jobs/' + encodeURIComponent(finishedId)).then(function (body) {
+            if (stopped) return;
+            if (!body || body.ok !== true || !body.job) {
+              setActiveJobId('');
+              setBusy('');
+              setMessage({ tone: 'bad', text: '读取作业状态失败', hint: body && body.error ? String(body.error) : null });
+              return;
+            }
+            var current = body.job;
+            setJob(current);
+            if (current.state !== 'succeeded' && current.state !== 'failed' && current.state !== 'cancelled') return;
+            setActiveJobId('');
+            setBusy('');
+            apiGetSoft('/api/dsh-llamacpp/jobs/' + encodeURIComponent(finishedId) + '/log?tail=12').then(function (logBody) {
+              if (logBody && logBody.ok) setJobLog(logBody.lines || []);
+            });
+            if (current.state === 'succeeded') {
+              setMessage({ tone: 'ok', text: setupJobLabel(current.kind) + ' 完成' });
+            } else if (current.state === 'failed') {
+              var err = current.error || {};
+              setMessage({
+                tone: 'bad',
+                text: setupJobLabel(current.kind) + ' 失败：' + (err.message || err.code || '未知错误'),
+                hint: err.hint || null,
+              });
+            } else {
+              setMessage({ tone: 'warn', text: '作业已取消', hint: null });
+            }
+            if (app.loadSetup) app.loadSetup();
+            if (app.refreshStatus) app.refreshStatus();
+          });
+        }
+        tick();
+        var timer = setInterval(tick, 900);
+        return function () { stopped = true; clearInterval(timer); };
+      }, [activeJobId]);
+
+      function failWith(error) {
+        var body = (error && error.body) || {};
+        setMessage({ tone: 'bad', text: errText(error), hint: body.hint || null });
+      }
+
+      function post(path, payload, key) {
+        setBusy(key);
+        setMessage(null);
+        return apiPostSoft(path, payload || {});
+      }
+
+      function beginJob(body) {
+        if (!body || body.ok !== true || !body.job) {
+          setMessage({ tone: 'bad', text: (body && body.error) || '提交作业失败', hint: body && body.hint });
+          return;
+        }
+        setJobLog([]);
+        setJob(body.job);
+        setActiveJobId(body.job.id);
+        setBusy('job');
+      }
+
+      function runDetect() {
+        post('/api/dsh-llamacpp/setup/detect', {}, 'detect').then(function (body) {
+          setDetectResult(body);
+          setBusy('');
+          setMessage({ tone: 'ok', text: '环境检测完成，推荐构建：' + ((body.recommendation && body.recommendation.variant) || 'cpu') });
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runInstall() {
+        var payload = { variant: variant };
+        if (buildNo && buildNo.trim()) payload.build = buildNo.trim();
+        post('/api/dsh-llamacpp/setup/install-llamacpp', payload, 'install').then(function (body) {
+          setBusy('');
+          beginJob(body);
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runBuild() {
+        var payload = {};
+        if (importFrom && importFrom.trim()) {
+          payload.importFrom = importFrom.trim();
+        } else if (sourceDir && sourceDir.trim()) {
+          payload.sourceDir = sourceDir.trim();
+          payload.variant = variant === 'cuda' ? 'cuda' : 'cpu';
+        } else {
+          setMessage({ tone: 'warn', text: '先填源码目录（sourceDir）或已有 llama-server.exe 所在目录（importFrom）' });
+          return;
+        }
+        post('/api/dsh-llamacpp/setup/build-llamacpp', payload, 'build').then(function (body) {
+          setBusy('');
+          beginJob(body);
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runPayloadPlan() {
+        post('/api/dsh-llamacpp/setup/install-payload', {}, 'payload-plan').then(function (body) {
+          setPayloadPlan(body);
+          setBusy('');
+          setMessage({ tone: 'ok', text: '载荷预检完成（没有写任何文件）' });
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runPayloadApply(force) {
+        post('/api/dsh-llamacpp/setup/install-payload', { apply: true, force: Boolean(force) }, 'payload-apply').then(function (body) {
+          setBusy('');
+          setPayloadPlan(null);
+          beginJob(body);
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runImportPreview() {
+        if (!source.trim()) {
+          setMessage({ tone: 'warn', text: '先填 GGUF 文件或模型目录的绝对路径' });
+          return;
+        }
+        post('/api/dsh-llamacpp/setup/import-model', { source: source.trim(), plan: true }, 'import-plan').then(function (body) {
+          setModelPlan(body);
+          setBusy('');
+          setMessage({ tone: 'ok', text: '模型预检通过：将复制到 ' + (body.destDir || '') });
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runImport() {
+        if (!source.trim()) {
+          setMessage({ tone: 'warn', text: '先填 GGUF 文件或模型目录的绝对路径' });
+          return;
+        }
+        post('/api/dsh-llamacpp/setup/import-model', { source: source.trim() }, 'import').then(function (body) {
+          setModelResult(body);
+          setModelPlan(null);
+          setBusy('');
+          setMessage({ tone: 'ok', text: '已导入模型：' + (body.destDir || '') });
+          if (app.loadSetup) app.loadSetup();
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runApplyUpdate() {
+        post('/api/dsh-llamacpp/jobs', { kind: 'apply-update' }, 'apply-update').then(function (body) {
+          setBusy('');
+          beginJob(body);
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runStartRouter() {
+        post('/api/dsh-llamacpp/setup/start-router', {}, 'router').then(function (body) {
+          setRouterResult(body);
+          setBusy('');
+          setMessage({
+            tone: 'ok',
+            text: body.reused ? 'Router 已在运行，直接复用' : ('Router 已启动：PID ' + (body.pid || '-')),
+          });
+          if (app.loadSetup) app.loadSetup();
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runSmoke() {
+        post('/api/dsh-llamacpp/setup/smoke', {}, 'smoke').then(function (body) {
+          setSmokeResult(body);
+          setBusy('');
+          setMessage({ tone: 'ok', text: '推理成功：' + (body.reply || '') });
+          if (app.loadSetup) app.loadSetup();
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function effectiveProfilePath() {
+        return String(profilePath || (setup && setup.profilePath) || '').trim();
+      }
+
+      function runProfilePlan() {
+        var target = effectiveProfilePath();
+        if (!target) {
+          setMessage({ tone: 'warn', text: '先填 profile 的 cordis.patch.yml 绝对路径' });
+          return;
+        }
+        post('/api/dsh-llamacpp/setup/profile-append', { profilePath: target }, 'profile-plan').then(function (body) {
+          setProfilePlan(body);
+          setBusy('');
+          setMessage({ tone: 'ok', text: '已生成追加预览（没有写任何文件）' });
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function runProfileApply() {
+        var target = effectiveProfilePath();
+        var payload = { profilePath: target, apply: true };
+        if (profilePlan && profilePlan.beforeSha256) payload.expectedSha = profilePlan.beforeSha256;
+        post('/api/dsh-llamacpp/setup/profile-append', payload, 'profile-apply').then(function (body) {
+          setProfileResult(body);
+          setProfilePlan(null);
+          setBusy('');
+          setMessage({
+            tone: 'ok',
+            text: body.changed === false
+              ? 'profile 已是目标状态，没有改动'
+              : ('已追加到 profile（备份：' + (body.backup || '无') + '）'),
+          });
+        }).catch(function (error) { setBusy(''); failWith(error); });
+      }
+
+      function cancelActiveJob() {
+        if (!job || !job.id) return;
+        apiPostSoft('/api/dsh-llamacpp/jobs/' + encodeURIComponent(job.id) + '/cancel', {}).then(function () {
+          setMessage({ tone: 'warn', text: '已请求取消：' + job.id });
+        }).catch(function (error) { failWith(error); });
+      }
+
+      if (!setup) return h(LoadingBlock, { hint: '正在读取部署状态（setup/state）…' });
+      if (setup.ok === false) {
+        return h(ErrorCard, {
+          title: '读不到部署状态',
+          message: setup.error || 'setup/state 失败',
+          detail: setup.code === 'launcher_root_missing'
+            ? '还没有设置部署目录（launcherRoot）。请在插件配置里填 launcherRoot（例如 D:\\llamacpp），然后回来刷新。'
+            : null,
+          hint: setup.hint || null,
+          onRetry: app.loadSetup,
+          retryLabel: '重试',
+        });
+      }
+
+      var writeHint = writeOn ? '' : '需要先在配置里开启 allowLauncherWrites=true';
+      var launchHint = launchOn ? '' : '需要先在配置里开启 allowLaunch=true';
+      var steps = setup.steps || [];
+      var binary = setup.binary || {};
+      var payload = setup.payload || {};
+      var models = (setup.models && setup.models.models) || [];
+      var routerInfo = setup.router || {};
+      var configInfo = setup.config || { iniPath: '', exists: false };
+
+      function progressBar() {
+        if (!job) return null;
+        var pct = Math.max(0, Math.min(100, Number(job.progress && job.progress.pct) || 0));
+        return h('div', { style: { height: 8, borderRadius: 999, background: C.fill, overflow: 'hidden' } },
+          h('div', {
+            style: {
+              height: '100%', width: pct + '%', transition: 'width .25s ease',
+              background: job.state === 'failed' ? C.bad : job.state === 'cancelled' ? C.warn : C.brand,
+            },
+          }));
+      }
+
+      function jobCard() {
+        if (!job) return null;
+        var err = job.error || {};
+        var p = job.progress || {};
+        return h(Card, {
+          title: '作业 · ' + setupJobLabel(job.kind),
+          right: h('div', { style: S.rowTight },
+            h(Badge, { tone: setupJobTone(job.state), text: job.state }),
+            (job.state === 'queued' || job.state === 'running')
+              ? h(Btn, { label: '取消', small: true, tone: 'danger', onClick: cancelActiveJob })
+              : null),
+        },
+          progressBar(),
+          h('div', { style: Object.assign({}, S.rowSpace, { fontSize: 12, color: C.muted }) },
+            h('span', { style: S.mono }, (p.phase || '-') + ' · ' + Math.round(Number(p.pct) || 0) + '%'),
+            p.detail ? h('span', { style: S.ellipsis, title: String(p.detail) }, String(p.detail)) : null,
+            h('span', { style: S.spacer }),
+            h('span', { style: S.mono }, job.id || '')),
+          job.state === 'failed'
+            ? h(ErrorCard, { title: '作业失败', message: (err.code ? '[' + err.code + '] ' : '') + (err.message || '未知错误'), hint: err.hint || null })
+            : null,
+          job.result ? h('pre', { style: Object.assign({}, S.pre, { maxHeight: 180 }) }, JSON.stringify(job.result, null, 2)) : null,
+          jobLog.length ? h('pre', { style: Object.assign({}, S.pre, { maxHeight: 160 }) }, jobLog.join('\n')) : null);
+      }
+
+      var stepRows = steps.map(function (step, index) {
+        var next = setup.nextStep === step.id || (step.id === 'payload' && setup.nextStep === 'upgrade-payload') || (step.id === 'model' && (setup.nextStep === 'fix-model' || setup.nextStep === 'apply-update')) || (step.id === 'router' && setup.nextStep === 'port-conflict') || (step.id === 'smoke' && setup.nextStep === 'run-inference');
+        return h('div', { key: 'step-' + step.id, style: S.cardFlat },
+          h('div', { style: S.rowSpace },
+            h('span', { style: { fontSize: 10, color: C.faint, fontVariantNumeric: 'tabular-nums' } }, '0' + (index + 1)),
+            h('span', { style: { fontSize: 13, fontWeight: 600, flex: '1 1 auto', minWidth: 0 } }, step.title),
+            next ? h(Tag, { label: '下一步' }) : null,
+            h(Badge, { tone: step.done ? 'ok' : 'idle', text: step.done ? '已完成' : '未完成' })));
+      });
+
+      var warnings = setup.warnings || [];
+
+      return h('div', { style: S.sectionGap },
+        message
+          ? h('div', {
+            style: {
+              border: '1px solid ' + badgeToneColor(message.tone === 'ok' ? 'ok' : message.tone === 'warn' ? 'warn' : message.tone === 'bad' ? 'bad' : 'idle'),
+              borderRadius: 12, padding: '9px 12px', fontSize: 12,
+              background: badgeToneTint(message.tone === 'ok' ? 'ok' : message.tone === 'warn' ? 'warn' : 'bad'),
+              display: 'flex', flexDirection: 'column', gap: 4,
+            },
+          },
+            h('div', { style: { fontWeight: 600 } }, message.text || ''),
+            message.hint ? h('div', { style: S.cardNote }, message.hint) : null)
+          : null,
+
+        h(Card, {
+          title: '从零到可用 · 5 步',
+          note: setup.nextStep === 'ready'
+            ? '全部完成：llama.cpp、载荷、模型、Router 与真实推理都已就绪。'
+            : ('下一步：' + String(setup.nextStep || '-') + '（按下面顺序做，每步完成后会自动刷新）'),
+          tip: '部署目录（launcherRoot）与数据目录：' + (setup.launcherRoot || '-') + ' / ' + (setup.chatDir || '-'),
+          right: h('div', { style: S.rowTight },
+            h(Btn, { label: busy === 'detect' ? '检测中…' : '环境检测', small: true, icon: 'info', disabled: busy === 'detect', onClick: runDetect }),
+            h(Btn, { label: '刷新状态', small: true, icon: 'refresh', onClick: function () { if (app.loadSetup) app.loadSetup(); } })),
+        },
+          h('div', { style: S.colGap }, stepRows),
+          warnings.length
+            ? h('div', { style: S.colGap }, warnings.map(function (item, index) {
+              return h('div', { key: 'warn' + index, style: Object.assign({}, S.cardFlat, { borderColor: C.warn }) },
+                h('div', { style: { fontSize: 12, fontWeight: 600, color: C.warn } }, (item.model ? item.model + ' · ' : '') + (item.code || 'warning')),
+                h('div', { style: S.cardNote }, item.message || ''),
+                item.hint ? h('div', { style: S.cardNote }, item.hint) : null);
+            }))
+            : null),
+
+        jobCard(),
+
+        detectResult
+          ? h(Card, { title: '环境检测结果', note: '来自 /setup/detect：显卡、驱动、VC 运行库、磁盘与端口占用。' },
+            h('div', { style: S.grid2 },
+              h(KV, {
+                items: [
+                  { label: 'GPU', value: detectResult.gpu ? (detectResult.gpu.name + (detectResult.gpu.driver ? '（驱动 ' + detectResult.gpu.driver + '）' : '')) : '未检测到 NVIDIA GPU' },
+                  { label: 'CUDA', value: detectResult.cuda && detectResult.cuda.available ? '可用' : '不可用（用 CPU 构建）' },
+                  { label: '推荐构建', value: (detectResult.recommendation && detectResult.recommendation.variant) || 'cpu' },
+                  { label: 'CPU', value: detectResult.cpu && detectResult.cpu.model ? detectResult.cpu.model : '-' },
+                  { label: '内存', value: detectResult.memoryGiB ? detectResult.memoryGiB + ' GiB' : '-' },
+                  { label: 'VC 运行库', value: detectResult.vcRuntime ? (detectResult.vcRuntime.present ? '已安装' : ('缺少：' + ((detectResult.vcRuntime.missing || []).join(', ') || '-'))) : '-' },
+                  { label: '磁盘', value: detectResult.disk && detectResult.disk.ok ? (detectResult.disk.path + ' 剩余 ' + detectResult.disk.freeGiB + ' GiB') : '-' },
+                ],
+              }),
+              h('div', { style: S.colGap },
+                (detectResult.warnings || []).length
+                  ? detectResult.warnings.map(function (item, index) {
+                    return h('div', { key: 'dw' + index, style: Object.assign({}, S.cardFlat, { borderColor: C.warn }) },
+                      h('div', { style: { fontSize: 12, fontWeight: 600, color: C.warn } }, item.code || 'warning'),
+                      h('div', { style: S.cardNote }, item.message || ''),
+                      item.hint ? h('div', { style: S.cardNote }, item.hint) : null);
+                  })
+                  : h('div', { style: S.cardNote }, '没有警告。'))))
+          : null,
+
+        h(Card, {
+          title: '① 安装 llama.cpp',
+          note: binary.exists
+            ? ('已就绪：' + (binary.path || '') + (binary.version ? ' · ' + binary.version : ''))
+            : '从 GitHub Releases 下载最新预编译包（自带 llama-server.exe），解压到部署目录。',
+          right: h(Badge, { tone: binary.exists ? 'ok' : 'idle', text: binary.exists ? '已安装' : '未安装' }),
+          tip: 'NVIDIA 显卡会自动选择 CUDA 构建；没有显卡或驱动时用 CPU 构建。',
+        },
+          h('div', { style: S.rowSpace },
+            h('span', { style: S.cardNote }, '构建类型'),
+            h(Seg, {
+              value: variant,
+              options: [
+                { value: 'auto', label: '自动' },
+                { value: 'cpu', label: 'CPU' },
+                { value: 'cuda', label: 'CUDA' },
+              ],
+              onChange: function (value) { setVariant(value); },
+            }),
+            h(TextInput, {
+              value: buildNo, onChange: setBuildNo, placeholder: '指定构建号（可选，如 b13263）', style: { width: 200 },
+            }),
+            h(Btn, {
+              label: busy === 'install' ? '提交中…' : '下载并安装最新版',
+              tone: 'primary', icon: 'play',
+              disabled: !writeOn || busy === 'install' || busy === 'job',
+              title: writeHint || '下载并解压 llama-server.exe 到部署目录（不覆盖已有模型/配置）',
+              onClick: runInstall,
+            })),
+          !writeOn ? h('div', { style: S.cardNote }, '写开关未开：' + writeHint) : null),
+
+        h(Card, {
+          title: '② 安装启动器载荷',
+          note: payload.installed
+            ? ('已安装：skill ' + (payload.skillVersion || '-') + ' · 载荷 ' + (payload.payloadVersion || '-') + ' · ' + (payload.files || 0) + ' 个文件'
+              + (payload.contract ? (payload.contract.compatible ? ' · 契约兼容' : ' · 契约过旧：' + ((payload.contract.missing || []).join(', ') || '不兼容')) : ''))
+            : '把技能自带的 llama_hub.py / update_launchers.py / 模板与 bat 复制到 <launcherRoot>/launcher/。',
+          right: h(Badge, {
+            tone: payload.installed ? (payload.contract && payload.contract.old ? 'warn' : 'ok') : 'idle',
+            text: payload.installed ? (payload.contract && payload.contract.old ? '需升级' : '已安装') : '未安装',
+          }),
+          tip: '先「预检」看会新增/更新/冲突哪些文件（不写盘）；确认后再真正安装。安装后再次运行是幂等的；被改过的文件不会静默覆盖。',
+        },
+          payload.contract && payload.contract.old
+            ? h('div', { style: Object.assign({}, S.cardFlat, { borderColor: C.warn }) },
+              h('div', { style: { fontSize: 12, fontWeight: 600, color: C.warn } }, '启动器载荷过旧'),
+              h('div', { style: S.cardNote }, payload.contract.hint || ('缺少能力：' + ((payload.contract.missing || []).join(', ') || '-')))
+            )
+            : null,
+          h('div', { style: S.rowSpace },
+            h(Btn, { label: busy === 'payload-plan' ? '预检中…' : '预检（不写盘）', small: true, icon: 'info', disabled: busy === 'payload-plan', onClick: runPayloadPlan }),
+            h(Btn, {
+              label: busy === 'payload-apply' ? '提交中…' : (payload.installed ? '重新安装 / 升级' : '安装载荷'),
+              tone: 'primary', icon: 'play',
+              disabled: !writeOn || busy === 'payload-apply' || busy === 'job',
+              title: writeHint || '写入 <launcherRoot>/launcher/（先备份被更新的旧文件）',
+              onClick: function () { runPayloadApply(false); },
+            }),
+            payloadPlan && payloadPlan.conflicts && payloadPlan.conflicts.length
+              ? h(Btn, {
+                label: '强制覆盖冲突文件（' + payloadPlan.conflicts.length + '）',
+                tone: 'danger', small: true,
+                disabled: !writeOn || busy === 'payload-apply' || busy === 'job',
+                title: '会先把冲突文件备份到 launcher/backup/payload-*，再覆盖为技能自带版本',
+                onClick: function () { runPayloadApply(true); },
+              })
+              : null),
+          payloadPlan
+            ? h('div', { style: S.colGap },
+              h('div', { style: S.cardNote }, '载荷预检：新增/更新 ' + ((payloadPlan.entries || []).filter(function (e) { return e.action !== 'same'; }).length)
+                + '，不变 ' + ((payloadPlan.entries || []).filter(function (e) { return e.action === 'same'; }).length)
+                + '，冲突 ' + ((payloadPlan.conflicts || []).length)),
+              h(Table, {
+                columns: [{ label: '文件', flex: 2 }, { label: '动作', flex: 0.7 }, { label: '说明', flex: 2.4 }],
+                rows: (payloadPlan.entries || []).map(function (entry) {
+                  return {
+                    cells: [
+                      h('span', { style: S.mono }, entry.name || ''),
+                      h(Badge, {
+                        tone: entry.action === 'same' ? 'idle' : entry.action === 'conflict' ? 'bad' : 'ok',
+                        text: entry.action || '-',
+                      }),
+                      h('span', { style: S.cardNote }, entry.reason || entry.note || ''),
+                    ],
+                  };
+                }),
+              }))
+            : null),
+
+        h(Card, {
+          title: '③ 导入 GGUF 模型',
+          note: models.length
+            ? ('已发现 ' + models.length + ' 个模型（' + models.filter(function (m) { return m.ok; }).length + ' 个可用）')
+            : '把本地的 .gguf 文件（或包含它的目录）复制到模型目录；源文件原地保留，不移动。',
+          right: h(Badge, { tone: models.some(function (m) { return m.ok; }) ? 'ok' : 'idle', text: models.length ? (models.length + ' 个') : '未导入' }),
+          tip: '分片模型（-00001-of-0000N.gguf）和 mmproj / MTP 草稿文件在同一目录时会一起带入；缺片会在预检阶段报出来。',
+        },
+          models.length
+            ? h('div', { style: S.colGap }, models.map(function (model) {
+              return h('div', { key: model.name, style: S.cardFlat },
+                h('div', { style: S.rowSpace },
+                  h('span', { style: { fontSize: 12, fontWeight: 600 } }, model.name),
+                  h(Badge, { tone: model.ok ? 'ok' : 'bad', text: model.ok ? '可用' : '有问题' }),
+                  model.mmproj ? h(Tag, { label: 'mmproj' }) : null,
+                  model.draft ? h(Tag, { label: 'draft/MTP' }) : null,
+                  model.sharded ? h(Tag, { label: '分片' }) : null,
+                  h('span', { style: S.spacer }),
+                  h('span', { style: S.cardNote }, fmtBytes(model.totalBytes || 0))),
+                (model.issues || []).length
+                  ? h('div', { style: S.cardNote }, (model.issues || []).map(function (i) { return i.message; }).join('；'))
+                  : null);
+            }))
+            : null,
+          h('div', { style: S.rowSpace },
+            h(TextInput, {
+              value: source, onChange: setSource,
+              placeholder: 'D:\\models\\Qwen2.5-0.5B-Instruct-Q4_K_M.gguf 或目录',
+              style: { flex: '1 1 320px' },
+            }),
+            h(Btn, { label: busy === 'import-plan' ? '预检中…' : '预检', small: true, icon: 'info', disabled: busy === 'import-plan', onClick: runImportPreview }),
+            h(Btn, {
+              label: busy === 'import' ? '导入中…' : '导入模型',
+              tone: 'primary', icon: 'play',
+              disabled: !writeOn || busy === 'import' || busy === 'job' || !source.trim(),
+              title: writeHint || '复制到模型目录（<chatDir>/<模型名>/）',
+              onClick: runImport,
+            })),
+          modelPlan
+            ? h('div', { style: S.cardFlat },
+              h('div', { style: S.cardNote }, '将复制 ' + ((modelPlan.files || []).length) + ' 个文件到 ' + (modelPlan.destDir || '-')),
+              h('pre', { style: Object.assign({}, S.pre, { maxHeight: 160 }) }, (modelPlan.files || []).map(function (f) {
+                return f.name + '  ' + fmtBytes(f.size);
+              }).join('\n')),
+              (modelPlan.warnings || []).map(function (w, i) {
+                return h('div', { key: 'mw' + i, style: { fontSize: 11, color: C.warn } }, w.message || '');
+              }))
+            : null,
+          modelResult
+            ? h('div', { style: S.cardFlat },
+              h('div', { style: { fontSize: 12, fontWeight: 600 } }, '已导入：' + (modelResult.modelName || '') + ' → ' + (modelResult.destDir || '')),
+              h('div', { style: S.cardNote }, '复制了 ' + ((modelResult.copied || []).length) + ' 个文件'))
+            : null,
+          h('div', { style: Object.assign({}, S.cardFlat, { borderColor: configInfo.exists ? C.line : C.warn }) },
+            h('div', { style: S.rowSpace },
+              h('span', { style: { fontSize: 12, fontWeight: 600 } }, 'models-config.ini'),
+              h(Badge, { tone: configInfo.exists ? 'ok' : 'warn', text: configInfo.exists ? '已生成' : '未生成' }),
+              h('span', { style: Object.assign({}, S.cardNote, { flex: '1 1 auto', minWidth: 0, wordBreak: 'break-word' }) }, configInfo.iniPath || '-'),
+              h(Btn, {
+                label: busy === 'apply-update' ? '提交中…' : '生成 / 更新配置（--accept-new）',
+                small: true, icon: 'play',
+                disabled: !writeOn || busy === 'apply-update' || busy === 'job',
+                title: writeHint || '运行 llama_hub.py --fix-moe --accept-new --yes：扫描模型、接受新模型默认参数并写出 models-config.ini 与启动器',
+                onClick: runApplyUpdate,
+              })),
+            h('div', { style: S.cardNote }, configInfo.exists
+              ? '已存在：导入新模型后需要再点一次，让配置包含新模型。'
+              : '还没有配置文件：导入模型后点右侧按钮生成，Router 才能启动。'))),
+
+        h(Card, {
+          title: '④ 启动 Router',
+          note: routerInfo.healthy
+            ? ('Router 在线：' + (routerInfo.base || '') + '（/health ok）')
+            : (routerInfo.listening
+              ? ('端口 ' + (routerInfo.port || '-') + ' 被占用，但 /health 不是 ok：先确认占用程序')
+              : '用部署目录里的 models-config.ini 启动 llama-server.exe（后台运行）。'),
+          right: h(Badge, { tone: routerInfo.healthy ? 'ok' : routerInfo.listening ? 'warn' : 'idle', text: routerInfo.healthy ? '在线' : routerInfo.listening ? '端口占用' : '离线' }),
+          tip: '启动前请先完成 ② 和 ③（需要 models-config.ini 与至少一个模型）。端口被本插件的 Router 健康占用时会直接复用。',
+        },
+          h('div', { style: S.rowSpace },
+            h(Btn, {
+              label: busy === 'router' ? '启动中…' : '启动 Router',
+              tone: 'primary', icon: 'play',
+              disabled: !launchOn || busy === 'router' || busy === 'job',
+              title: launchHint || '后台启动 llama-server.exe --models-preset models-config.ini',
+              onClick: runStartRouter,
+            }),
+            !launchOn ? h('span', { style: S.cardNote }, '启动开关未开：' + launchHint) : null),
+          routerResult
+            ? h('div', { style: S.cardFlat },
+              h(KV, {
+                items: [
+                  { label: '结果', value: routerResult.reused ? '复用已运行的 Router' : ('PID ' + (routerResult.pid || '-')) },
+                  { label: '地址', value: routerResult.baseUrl || routerResult.base || '-' },
+                  { label: '端口', value: routerResult.port },
+                  { label: '启动时间', value: routerResult.startedAt || '-' },
+                ],
+              }))
+            : null),
+
+        h(Card, {
+          title: '⑤ 真实推理测试',
+          note: setup.smoke && setup.smoke.ok
+            ? ('最近一次成功：' + (setup.smoke.model || '-') + ' @ ' + (setup.smoke.at || '-'))
+            : '向 Router 发一条很短的对话请求，确认模型真的能回答（不只是端口在线）。',
+          right: h(Badge, { tone: setup.smoke && setup.smoke.ok ? 'ok' : 'idle', text: setup.smoke && setup.smoke.ok ? '已通过' : '未测试' }),
+          tip: '不带模型名时由 Router 自动选第一个模型；会先 POST /models/load，再 POST /v1/chat/completions（max_tokens=8）。',
+        },
+          h('div', { style: S.rowSpace },
+            h(Btn, {
+              label: busy === 'smoke' ? '推理中…' : '运行推理测试',
+              tone: 'primary', icon: 'play',
+              disabled: !launchOn || busy === 'smoke' || busy === 'job',
+              title: launchHint || '加载模型并请求一句短回答（首次加载可能要几十秒）',
+              onClick: runSmoke,
+            })),
+          smokeResult
+            ? h('div', { style: S.cardFlat },
+              h(KV, {
+                items: [
+                  { label: '模型', value: smokeResult.model || '-' },
+                  { label: '回答', value: smokeResult.reply || '-' },
+                  { label: '耗时', value: fmtMs(smokeResult.elapsedMs) },
+                  { label: 'usage', value: smokeResult.usage ? JSON.stringify(smokeResult.usage) : '-' },
+                  { label: 'timings', value: smokeResult.timings ? JSON.stringify(smokeResult.timings) : '-' },
+                ],
+              }))
+            : null),
+
+        h(Card, {
+          title: 'DSH profile 追加（可选 · 只追加）',
+          note: '让 DSH 加载本套件的两行（@kan-h/dsh-local-llm-shim / @kan-h/dsh-llamacpp）：先预览 diff，再确认追加。独立 Web UI 不需要这一步。',
+          tip: '只向 cordis.patch.yml 末尾追加一个 - insert: 块；解析失败或已存在同名条目会中止；写入前备份到 .backups/，写后回读校验，失败回滚。',
+        },
+          h('div', { style: S.rowSpace },
+            h(TextInput, {
+              value: profilePath || (setup.profilePath || ''),
+              onChange: setProfilePath,
+              placeholder: 'C:\\Users\\you\\.dsh\\profiles\\default\\cordis.patch.yml',
+              style: { flex: '1 1 320px' },
+            }),
+            h(Btn, { label: busy === 'profile-plan' ? '预检中…' : '预览追加', small: true, icon: 'info', disabled: busy === 'profile-plan', onClick: runProfilePlan }),
+            h(Btn, {
+              label: busy === 'profile-apply' ? '写入中…' : '确认追加',
+              tone: 'primary', icon: 'play',
+              disabled: !writeOn || !profilePlan || busy === 'profile-apply',
+              title: writeHint || '需要先「预览追加」成功',
+              onClick: runProfileApply,
+            })),
+          profilePlan
+            ? h('div', { style: S.colGap },
+              h('div', { style: S.cardNote }, '预览（尚未写入）：' + ((profilePlan.rows || []).map(function (r) { return r.id; }).join(' / '))),
+              h('pre', { style: Object.assign({}, S.pre, { maxHeight: 200 }) }, (profilePlan.diff || []).map(function (line) {
+                return (line.prefix || line.op || ' ') + ' ' + (line.text !== undefined ? line.text : line);
+              }).join('\n')))
+            : null,
+          profileResult
+            ? h('div', { style: S.cardFlat },
+              h(KV, {
+                items: [
+                  { label: '结果', value: profileResult.changed === false ? '无需改动' : '已追加' },
+                  { label: 'profile', value: profileResult.profilePath || '-' },
+                  { label: '备份', value: profileResult.backup || '无（原本没有该文件）' },
+                ],
+              }))
+            : null),
+
+        h(Card, {
+          title: '高级：源码构建 / 导入已有二进制',
+          note: '没有网络下载预编译包、或需要特定 CUDA 架构时使用。源码构建需要 VS 2022 C++ 工具链 + CMake + Ninja（CUDA 变体还要 nvcc）；导入则不构建，只复制已有的 llama-server.exe 目录。',
+        },
+          h('div', { style: S.grid2 },
+            h('div', { style: S.colGap },
+              h('div', { style: { fontSize: 12, fontWeight: 600 } }, '从源码构建'),
+              h(TextInput, { value: sourceDir, onChange: setSourceDir, placeholder: 'C:\\src\\llama.cpp（含 CMakeLists.txt）' }),
+              h('div', { style: S.rowTight },
+                h(Seg, {
+                  value: variant === 'cuda' ? 'cuda' : 'cpu',
+                  options: [{ value: 'cpu', label: 'CPU' }, { value: 'cuda', label: 'CUDA' }],
+                  onChange: function (value) { setVariant(value); },
+                }),
+                h(Btn, {
+                  label: busy === 'build' ? '提交中…' : '开始构建（后台作业）',
+                  small: true, icon: 'play',
+                  disabled: !writeOn || busy === 'build' || busy === 'job' || !sourceDir.trim(),
+                  title: writeHint || 'cmake 配置 + 构建 llama-server，然后复制到部署目录',
+                  onClick: runBuild,
+                }))),
+            h('div', { style: S.colGap },
+              h('div', { style: { fontSize: 12, fontWeight: 600 } }, '导入已有 llama-server.exe 所在目录'),
+              h(TextInput, { value: importFrom, onChange: setImportFrom, placeholder: 'D:\\downloads\\llama-b13263-bin-win-cpu-x64' }),
+              h('div', { style: S.rowTight },
+                h(Btn, {
+                  label: busy === 'build' ? '提交中…' : '导入到部署目录',
+                  small: true, icon: 'play',
+                  disabled: !writeOn || busy === 'build' || busy === 'job' || !importFrom.trim(),
+                  title: writeHint || '复制该目录里的文件并校验 --version',
+                  onClick: runBuild,
+                }))))));
+    }
 
     // ===== PANEL =====
 
@@ -2479,6 +3198,10 @@ window.__ModuleLoader__.load({
       var stopBusyState = React.useState(null);
       var stopBusy = stopBusyState[0];
       var setStopBusy = stopBusyState[1];
+      var setupState = React.useState(null);
+      var setup = setupState[0];
+      var setSetup = setupState[1];
+      var setupJumpedRef = React.useRef(false);
 
       var now = useTicker(Boolean(run && run.running));
 
@@ -2524,10 +3247,28 @@ window.__ModuleLoader__.load({
           .catch(function () { return null; });
       }, []);
 
+      var loadSetup = React.useCallback(function () {
+        return apiGetSoft('/api/dsh-llamacpp/setup/state').then(function (body) {
+          setSetup(body);
+          // 全新部署（没有 llama-server.exe 或没有载荷）第一次打开面板时直接落在向导页。
+          if (!setupJumpedRef.current && body && body.ok === true) {
+            setupJumpedRef.current = true;
+            if (!body.binary || !body.binary.exists || !body.payload || !body.payload.installed) {
+              setView('setup');
+            }
+          }
+          return body;
+        });
+      }, []);
+
       React.useEffect(function () {
         var timer = setInterval(function () { refreshStatus(); }, 5000);
         return function () { clearInterval(timer); };
       }, [refreshStatus]);
+
+      React.useEffect(function () {
+        loadSetup();
+      }, [loadSetup]);
 
       function refreshAll() {
         refreshStatus();
@@ -2537,6 +3278,7 @@ window.__ModuleLoader__.load({
         loadLaunchMenu();
         loadRouterModels();
         loadOwners();
+        loadSetup();
       }
 
       function showToast(text, tone) {
@@ -2862,6 +3604,20 @@ window.__ModuleLoader__.load({
             return '端口=' + owners.length + '，verified=' + owners.filter(function (item) { return item.verified; }).length;
           });
         });
+        step('GET /setup/state（首启向导）', function () {
+          return apiGetSoft('/api/dsh-llamacpp/setup/state').then(function (body) {
+            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
+            if (!body.ok) return '降级可读：' + (body.code || 'unknown');
+            return 'nextStep=' + (body.nextStep || '-')
+              + '，steps=' + ((body.steps || []).filter(function (s) { return s.done; }).length) + '/' + ((body.steps || []).length);
+          });
+        });
+        step('GET /jobs（作业队列）', function () {
+          return apiGetSoft('/api/dsh-llamacpp/jobs').then(function (body) {
+            if (!body || typeof body.ok !== 'boolean') throw new Error('响应形状不对（没有 ok 字段）');
+            return 'jobs=' + ((body.jobs || []).length);
+          });
+        });
         return chain.then(function () { return results; });
       }
 
@@ -2893,6 +3649,8 @@ window.__ModuleLoader__.load({
         inventoryError: inventoryError,
         loadLogs: loadLogs,
         logs: logs,
+        setup: setup,
+        loadSetup: loadSetup,
         openDrawer: openDrawer,
         closeDrawer: closeDrawer,
         selectedModel: selectedModel,
@@ -2922,6 +3680,7 @@ window.__ModuleLoader__.load({
 
       var VIEW_TITLES = {
         overview: ['概览', '一句话状态 + 快捷操作 + 服务矩阵'],
+        setup: ['向导', '新机器从零到可用：安装 llama.cpp → 安装载荷 → 导入模型 → 启动 Router → 真实推理'],
         services: ['服务', '启动/切换/停止：router 切模型、脚本菜单选模型、有校验的停止'],
         models: ['模型', 'preset 参数表：--params-preview --json（与启动器同一套显存估算）'],
         params: ['参数', '参数速调：预检 → 写入（先备份）→ 应用更新重建'],
@@ -2932,6 +3691,7 @@ window.__ModuleLoader__.load({
       };
 
       function renderView() {
+        if (view === 'setup') return h(ViewSetup, { app: app });
         if (view === 'services') return h(ViewServices, { app: app });
         if (view === 'models') return h(ViewModels, { app: app });
         if (view === 'params') return h(ViewParams, { app: app });
@@ -2944,6 +3704,10 @@ window.__ModuleLoader__.load({
 
       function countsFor(id) {
         var capsValue = caps();
+        if (id === 'setup') {
+          if (!setup || !setup.steps) return '';
+          return setup.steps.filter(function (step) { return step.done; }).length + '/' + setup.steps.length;
+        }
         if (id === 'services') {
           var ports = (status && status.ports) || [];
           // 侧栏计数与「服务」视图同口径：分母只算可用目标。

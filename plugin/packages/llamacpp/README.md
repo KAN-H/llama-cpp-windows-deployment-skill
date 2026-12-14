@@ -8,15 +8,50 @@ standalone Web UI that runs without DSH.
 
 ## Status
 
-Work in progress; this is not yet a complete installer or a validated release.
-The core and adapters have isolated tests, but the job prototype is not
-connected to the UI or installer. The public skill's launcher also lacks some
-commands expected by the panel. Bilingual UI, installation, metrics, and
-clean-machine acceptance remain unfinished. See
+Work in progress; this is not yet a validated release. The first-run setup
+wizard (T11–T15) is implemented: environment detection, prebuilt llama.cpp
+download as a persisted job, launcher payload install with a contract probe,
+GGUF model import, `apply-update` config generation, managed Router start and
+a real inference smoke test. Profile append (`cordis.patch.yml`) is available
+as an append-only dry-run/apply step. Bilingual UI (T07), metrics (T08–T10),
+a validated CUDA source build on a real machine (T14) and clean-machine
+acceptance (T19/T20) remain unfinished. See
 `../../.dev-notes/2026-12-12-dsh-llamacpp-suite/` for the specification and
 ticket list. When the launcher explicitly rejects a required structured
 parameter option, the panel reports an incompatible launcher rather than a
-generic JSON error; a full capability probe is still pending.
+generic JSON error (`launcher_contract_old`, including the router-knob flags).
+
+## First-run wizard
+
+The panel has a "向导" (setup) view and the same flow is available over HTTP:
+
+| Step | Route | Notes |
+| --- | --- | --- |
+| Detect | `POST /api/dsh-llamacpp/setup/detect` | GPU/CUDA, VC++ runtime, disk, port occupancy, build recommendation |
+| Install llama.cpp | `POST /api/dsh-llamacpp/setup/install-llamacpp` | Queues job `download-llamacpp`: latest GitHub Release with Windows assets, checks size/sha256, extracts `llama-server.exe`, verifies `--version`/`--help` |
+| Build / import (optional) | `POST /api/dsh-llamacpp/setup/build-llamacpp` | Queues job `build-llamacpp`: VS 2022 + CMake + Ninja (+ nvcc for CUDA) or `importFrom` an existing bin directory |
+| Payload | `POST /api/dsh-llamacpp/setup/install-payload` | No `apply` = dry-run plan; `apply: true` queues job `install-payload` (idempotent, conflict refuses unless `force: true`, backs up first) |
+| Import model | `POST /api/dsh-llamacpp/setup/import-model` | `plan: true` previews; otherwise copies `.gguf` (plus shards/mmproj/draft) into the model dir |
+| Config | `POST /api/dsh-llamacpp/jobs` `{kind:"apply-update"}` | `llama_hub.py --fix-moe --accept-new --yes` writes `models-config.ini` and launchers |
+| Start Router | `POST /api/dsh-llamacpp/setup/start-router` | Needs `allowLaunch`; spawns `llama-server.exe --models-preset <ini>`, reuses a healthy Router |
+| Smoke | `POST /api/dsh-llamacpp/setup/smoke` | Needs `allowLaunch`; loads the model and asks for a short chat reply |
+| DSH profile | `POST /api/dsh-llamacpp/setup/profile-append` | Dry-run diff first; `apply: true` appends the two suite rows, backs up, re-parses and rolls back on failure |
+
+`GET /api/dsh-llamacpp/setup/state` reports which step is next
+(`install-llamacpp` → `install-payload` → `import-model` → `apply-update` →
+`start-router` → `run-inference` → `ready`) plus the switches.
+
+## Jobs
+
+`GET /api/dsh-llamacpp/jobs`, `POST /api/dsh-llamacpp/jobs` (`kind` =
+`download-llamacpp` | `build-llamacpp` | `install-payload` | `apply-update`),
+`GET /jobs/:id`, `POST /jobs/:id/cancel`, `GET /jobs/:id/log?tail=N`.
+Jobs persist under `<userData>/jobs/<id>.json|.log`; the same kind is
+serialized; cancellation aborts the handler (process-tree kill); a job left
+`running` across a restart becomes `failed(interrupted)` with its log kept.
+Writes require `allowLauncherWrites`; Router start and smoke require
+`allowLaunch`. User data defaults to `<launcherRoot>/.llamacpp-panel`
+(`--data-dir <dir>` overrides it in standalone mode).
 
 ## Existing management surface
 
@@ -38,7 +73,8 @@ CLI generates a fresh token and prints a URL containing it; do not share that
 URL. The browser moves the token into session storage and sends it only to the
 same-origin panel API. Static assets do not require authentication. The panel
 bundle is derived in memory, so serving it does not write into the installed
-package. Background job execution and recovery are not yet enabled.
+package. Background jobs run under `<data-dir>/jobs` and are recovered on
+startup (`running` → `failed(interrupted)`).
 
 Launcher writes are disabled by default. To enable parameter and update
 writes for the selected launcher directory, start the CLI with
@@ -69,10 +105,11 @@ loopback ports; they do not require Python or a running llama-server.
 ## Bundled skill and licenses
 
 `skill/` contains the public skill payload, including `SKILL.md` and its
-Apache-2.0 license. It remains usable as a standalone skill; automatic
-installation or registration from this plugin is not implemented yet.
-The panel package declares MIT, and its bundled React distribution includes
-its MIT license under `clients/panel/vendor/`.
+Apache-2.0 license. It remains usable as a standalone skill; the wizard's
+payload step copies its launcher scripts into `<launcherRoot>/launcher/`, and
+the optional profile step appends the suite rows to a DSH profile
+(`cordis.patch.yml`). The panel package declares MIT, and its bundled React
+distribution includes its MIT license under `clients/panel/vendor/`.
 
 ## Boundaries
 

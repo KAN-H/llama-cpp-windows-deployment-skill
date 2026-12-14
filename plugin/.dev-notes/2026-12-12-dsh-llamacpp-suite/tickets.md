@@ -9,30 +9,38 @@
 | 票 | 状态 | 证据 |
 |---|---|---|
 | T01 | 骨架完成 | workspace 有三个包目录；shim 和 suite 已接线，不代表发行可用 |
-| T02 | 进行中 | 19 条处理器已声明；参数链路已用真实启动器打通：预览、预检、确认写入、重建、失败回滚、并发拒写（14 条真实子进程用例） |
-| T03 | 进行中 | 本地鉴权、静态资源、路由及独立模式显式写入开关有隔离测试；清洁室冒烟覆盖 401/403/404 与面板外壳；尚无干净 VM 端到端验收 |
-| T04 | 进行中 | 适配器注册工具及路由；仍需使用实际 DSH 安装包和兼容启动器验证 |
-| T05 | 进行中 | 仅有状态机原型；损坏记录与持久化失败会显式暴露，不再扫描当前目录 `.jobs`；未接入作业路由及处理器，未验证进程树取消 |
-| T06 | 进行中 | 两种入口共享面板源码；宿主抽象尚未贯通，视图功能与连续视频验收未完成 |
-| T07 | 未开始 | 面板文案仍是中文硬编码（677 条），词典化待做 |
-| T08–T15 | 未开始 | — |
+| T02 | 进行中 | 19 条处理器已声明；参数链路已用真实启动器打通：预览、预检、确认写入、重建、失败回滚、并发拒写（14 条真实子进程用例）；路由注册扩为 33 条（`jobs`/`setup`），`/jobs` 多方法与 `:id` 模板在两种适配器都有测试 |
+| T03 | 进行中 | 本地鉴权、静态资源、路由及独立模式显式写入开关有隔离测试；清洁室冒烟覆盖 401/403/404、面板外壳、`setup/state`、`jobs` 全链路；尚无干净 VM 端到端验收 |
+| T04 | 进行中 | 适配器按 (kind, path) 合并挂载：同路径多方法合并为一个 exact handler、`:param` 路由挂 prefix；仍需使用实际 DSH 安装包和兼容启动器验证 |
+| T05 | 本地通过（待 VM） | 作业队列接入 core：4 种 kind（`download-llamacpp`/`build-llamacpp`/`install-payload`/`apply-update`）、持久化、重启恢复、同 kind 串行、取消经 AbortSignal（构建/下载杀进程树）、失败保留 hint/detail；单测 `jobs.test.js` + `handlers.test.js`，cleanroom 真实跑通 install-payload 与 apply-update 作业 |
+| T06 | 进行中 | 两种入口共享面板源码；新增「向导」视图（setup/state 驱动、作业轮询、载荷预检/强制、模型预检、Router 启动、推理测试、profile 追加）；真实浏览器连续视频验收待 VM |
+| T07 | 未开始 | 面板文案仍是中文硬编码，词典化待做 |
+| T08–T10 | 未开始 | 指标采集/存储/对比（规格 §5.4） |
+| T11 | 本地通过（待 VM 真下载） | `lib/setup/detect.js`(9)+`release.js`(12)+`install-llamacpp.js`(14) 与 job 接线：NVIDIA/vcRuntime/磁盘/端口检测，GitHub Releases 选最新含 Windows 资产构建、CUDA 13 架构判定、size/sha256 校验、`--version`/`--help` 指纹、错误码 `runtime_missing`/`network_error`/`disk_full`/`asset_not_found`/`checksum_mismatch` 等均带提示；**尚未在干净 VM 里真实联网下载** |
+| T12 | 本地 + cleanroom 通过 | `payload.js`(11)+`router-knobs` 契约映射：幂等安装、冲突拒绝并给 `force`、备份、`.payload.json`、`--help` 契约探测；cleanroom 实测 dry-run→conflict→force（备份）→`setup/state` 报 compatible；旧载荷 `--router-params` 报 `launcher_contract_old` |
+| T13 | 本地通过（未在真实 DSH 验证） | `yaml-lite.js`(7)+`profile.js`(13)+`/setup/profile-append`：解析失败/同名 id 或同名包冲突即中止、dry-run diff、`expectedSha`、备份、原子写、回读校验与回滚均有单测；**尚未用真实 DSH profile 验证加载** |
+| T14 | 部分完成 | `toolchain.js`(8)+`build.js`(10)：vswhere/VS/cmake/ninja/nvcc/git 检测与安装指引、单行 vcvars64 构建命令、进程树取消、构建作业/日志、`importFrom` 导入；**未在本机做真实 CUDA 源码构建** |
+| T15 | 本地 + cleanroom 通过（待 VM 真实推理） | `models.js`(10)+`router.js`(9)+`state.js`(8)+client「向导」视图：缺分片/空文件/非 ASCII 路径提示、模型预检/导入、Router 启动与复用、一次真实推理 smoke；`models-config.ini` 缺失 → `nextStep=apply-update`；cleanroom 验证 setup/state 五步与 jobs 路由；**空机一次真实回答待 VM 验收** |
 | T16 | 本地通过 | 68 个公开跟踪文件逐字节校验；缺失、漂移、多余文件、源路径 junction 和脚本路径扫描有负向测试；cleanroom 冒烟复核包内载荷与打包白名单；CI 已接线但尚未远程运行 |
 | T17 | 进行中 | 三包打包清单、suite 版本展开与 `npm pack` 实际产物通过 cleanroom 冒烟；真实 DSH 安装与技能注册未完成 |
 | T19 | 部分完成 | 2026-12-14 在 Hyper-V 干净 Windows 11 家庭版 25H2 VM（无 GPU）走通手工从零部署：下载 b13263 CPU 包与 Qwen2.5-0.5B Q4_K_M → 发现并安装缺失的 VC++ 运行库 → 技能生成器（`--extract` → `--accept-new --yes`）→ standalone 面板 8 视图、参数预检+写入重建、环境诊断 → llama-server 单实例与 Router 模式（`--models-preset` 生成的 ini）真实推理 → 58.3s 连续录屏 + 各视图截图 + 文本证据；VM/VHDX/ISO 挂载/HTTP 服务/防火墙规则已删除并核验。仍缺 T11–T15 安装向导、DSH 实际安装、GPU 冒烟与清理脚本化 |
 | T20 | 未开始 | — |
 
-最近的完整离线回归（2026-12-13 22:25）：主包 **114/114**、shim **6/6**、suite **1/1** 通过。
-清洁室冒烟（`pnpm smoke`，从 `npm pack` 产物起）：**25/25**，覆盖冷启动、`--extract`
-引导、ini 生成、独立服务鉴权与参数写入重建；结束时删除临时树并断言不存在。
+最近的完整离线回归（T11–T15 后）：主包 **250/250**、shim **6/6**、suite **1/1** 通过。
+清洁室冒烟（`pnpm smoke`，从 `npm pack` 产物起）：**36/36**，覆盖冷启动、`--extract`
+引导、ini 生成、独立服务鉴权与参数写入重建、`setup/state`、payload 预检/冲突/强制安装与契约探测、
+`apply-update` 作业与作业日志；结束时删除临时树并断言不存在。
 这些都不等于真实 DSH 安装、真实模型推理或封闭 VM 验收。
 之前的 8 张真机截图和拼接动图涉及私人环境，不是连续录屏，也不能作为从零验收证据公开或计为通过。
 
 本轮已修的冷启动缺陷：注册表无 `launchers` 时的 traceback 改为可操作提示；
 `--extract` 不再因缺少某一个模板而整体中止；新模型的 family 找不到启动器时
 回落到既有启动器而非 `KeyError`。
-**当前阻塞**：本机非管理员且 Hyper-V 枚举被拒，无 Windows Sandbox / QEMU / VirtualBox /
-VMware，也无 ffmpeg，因此无法在此创建专用 VM 或录制连续视频。T19/T20 需在具备
-虚拟化权限的机器上执行。
+T11–T15 收尾（已提交）：向导视图在全新部署（无 `llama-server.exe` 或无载荷）首次打开时自动切入；
+独立模式 `--data-dir` 与 `<launcherRoot>/.llamacpp-panel/panel.log`（消除日志页 ENOENT）；
+`models-config.ini` 缺失时 `nextStep=apply-update`，向导第三步提供 `--accept-new` 生成按钮。
+**当前阻塞（仅 T19/T20 真机验收）**：T11–T15 的真实联网安装与真实推理仍需在干净 VM 中跑一遍
+（需要 Hyper-V 管理员会话），宿主机私人部署保持未改动。
 
 ## 依赖图
 

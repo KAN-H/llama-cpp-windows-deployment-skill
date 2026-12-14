@@ -56,7 +56,7 @@ v1 交付后，下列五件事必须为真：
 
 ```
 core/            与宿主无关：路由处理器、业务编排、作业模型（唯一实现）
-  routes/        19 条既有路由的纯处理器（入参对象 → 结果对象）
+  routes/        19 条既有路由 + 14 条 jobs/setup 路由的纯处理器（入参对象 → 结果对象）
   jobs/          持久化作业队列
   adapters/      dsh.js（ctx.webServer 挂载）/ standalone.js（http.createServer）
   metrics/       采集 + JSONL 存储 + 查询
@@ -138,6 +138,21 @@ POST   /api/dsh-llamacpp/setup/profile-append
 GET    /api/dsh-llamacpp/setup/i18n/:lang
 ```
 
+T11–T15 实现时补充（同样只追加）：
+
+```
+POST   /api/dsh-llamacpp/setup/build-llamacpp    源码构建 / 导入已有 llama-server.exe（job: build-llamacpp）
+POST   /api/dsh-llamacpp/setup/import-model      GGUF 预检（plan:true）或复制到模型目录
+POST   /api/dsh-llamacpp/setup/start-router      后台启动 llama-server --models-preset <ini>（需 allowLaunch）
+POST   /api/dsh-llamacpp/setup/smoke             加载模型并请求一次短对话（需 allowLaunch）
+```
+
+- `POST /setup/install-payload` 无 `apply` 时是只读预检（`dryRun:true`）；`apply:true` 提交 `install-payload` 作业（可带 `force:true` 覆盖冲突，先备份）。
+- `POST /jobs` 的 `kind` 为 `download-llamacpp` / `build-llamacpp` / `install-payload` / `apply-update`；`apply-update` 等价于 `llama_hub.py --fix-moe --accept-new --yes`（生成 `models-config.ini`）。
+- `GET /setup/state` 的 `nextStep`：`install-llamacpp` / `install-payload` / `upgrade-payload` / `fix-model` / `import-model` / `apply-update` / `port-conflict` / `start-router` / `run-inference` / `ready`。
+- `GET /jobs/:id` 与 `/jobs/:id/log` 对不存在的 id 返回 404；非法 id 返回 400（同一套 `^[A-Za-z0-9._-]+$` 校验，先于文件访问）。
+- DSH 的 webServer 以 (kind, path) 为键、重复即抛：同路径多方法（GET/POST `/jobs`）由适配器合并为一个 exact 挂载、按 method 选 spec；`:param` 路由挂为 prefix 再按最长模板匹配。
+
 路由前缀在独立模式下可配置（默认相同）；**路径字符串本身不变**。
 
 ### 5.2 鉴权
@@ -205,6 +220,10 @@ GET    /api/dsh-llamacpp/setup/i18n/:lang
 | 契约探测 | 运行 `llama_hub.py --help`，按能力集判定 `launcherContract`（如是否支持 `--param-plan`） |
 
 `launcherContract` 不满足插件要求时，参数视图必须报"启动器版本过旧，请升级载荷"，而非呈现为面板故障。
+
+实现备注（T12）：`start-*Launcher.bat` 既是载荷模板也是生成器（`update_launchers.py`）的输出。
+生成器重写过后，它的字节不再等于 `.payload.json` 记录的哈希，再次安装载荷会被判为 conflict 并拒绝静默覆盖
+（`force:true` 先备份到 `launcher/backup/payload-*` 再覆盖）；这是设计行为，不是故障。
 
 ## 6. i18n
 
