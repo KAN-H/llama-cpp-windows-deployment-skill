@@ -14,6 +14,7 @@
 import { createCore } from './core/core.js';
 import { mountDshRoutes } from './core/adapters/dsh.js';
 import { summarizeStatus } from './lib/probe.js';
+import { createBundledSkillProvider } from './lib/skill-provider.js';
 
 export const name = 'llamacpp';
 
@@ -160,6 +161,19 @@ export function apply(ctx, config) {
       },
     }));
   }
+
+  // Soft dependency: profiles without a skills service still get the panel.
+  ctx.inject(['skills'], (skillCtx) => {
+    skillCtx.effect(() => {
+      const skills = skillCtx.skills || (typeof skillCtx.get === 'function' ? skillCtx.get('skills') : undefined);
+      if (typeof skills?.registerProvider !== 'function') return undefined;
+      const { provider } = createBundledSkillProvider();
+      const dispose = skills.registerProvider(() => provider);
+      return () => {
+        if (typeof dispose === 'function') dispose();
+      };
+    }, 'dsh-llamacpp: bundled skill');
+  });
 
   ctx.inject(['webServer'], (webCtx) => {
     webCtx.effect(() => {

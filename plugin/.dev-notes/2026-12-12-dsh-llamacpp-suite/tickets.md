@@ -24,7 +24,7 @@
 | T14 | 真机 CUDA 构建通过 | `toolchain`+`build`：vswhere/VS2022/cmake/ninja/nvcc(13.3)/git 检测、vcvars64 同进程调用、进程树取消、作业/日志、`importFrom`；2026-12-14 宿主机（RTX 5060 Ti / sm_120）用 `buildLlamaCpp` 真实跑通：`-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120`，4m17s 产出 9 文件（含 ggml-cuda.dll 73.8 MB），`llama-server.exe --version` = `1.1.1-dev (build 13220, commit 0528f5a21)`，`--list-devices` 识别 `CUDA0: NVIDIA GeForce RTX 5060 Ti (16283 MiB)`；顺带修复 cmd.exe 参数被转义导致 `vcvars64.bat` 带空格路径失败（`windowsVerbatimArguments`）与 `arch=120` 形式 |
 | T15 | VM 实测通过（空机 UI 5/5） | 干净 VM 仅用向导视图完成：环境检测 → 安装 llama.cpp → 载荷预检/安装 → 模型预检/导入 → `apply-update`（先 `--extract` 引导注册表再 `--accept-new`）生成 `models-config.ini` → 启动 Router(8082, /health ok) → 真实推理 `OK` 1.93 s / 73.56 tok/s → `nextStep=ready`；连续录屏 6:54 + 25 张截图 |
 | T16 | 本地通过 | 68 个公开跟踪文件逐字节校验；缺失、漂移、多余文件、源路径 junction 和脚本路径扫描有负向测试；cleanroom 冒烟复核包内载荷与打包白名单；CI 已接线但尚未远程运行 |
-| T17 | 进行中 | 三包打包清单、suite 版本展开与 `npm pack` 实际产物通过 cleanroom 冒烟；真实 DSH 安装与技能注册未完成 |
+| T17 | 真实 DSH 安装 + 技能注册通过 | `tools/pack-release.mjs`：`pnpm pack` 三包（llamacpp 0.1.0 712 KB/156 项、shim 0.1.0、suite 0.1.0，`workspace:*` 已展开为 0.1.0，无 install/prepare 脚本、无 `.dev-notes`/`dist`/`local`/`logs`）；隔离 `DSH_HOME`（0.2.1-alpha.1）`dsh plugin --profile web add file:*.tgz` 安装并把包加入 `dsh.profile.bundles`，`--dump-config` 显示 `llamacpp`/`local-llm-shim` 行；隔离 `USERPROFILE`+cwd 启动 `dsh --profile web`：面板「本地模型」可打开，`/` 技能目录出现 `llama-cpp-windows-deployment`（来自内置 provider，`skill/` 资源基底）；suite 单 tarball 离线安装需子包已发布/本地 override（已验证单包安装路径） |
 | T19 | 部分完成（第二轮：T11–T15 向导） | 第一轮（2026-12-14 上午）：手工从零部署 + 面板 8 视图 + 参数写入 + Router 推理，58.3 s 录屏。第二轮（2026-12-14 晚，另一台全新 VM）：只用向导 UI 完成 环境检测→下载安装 b13265→载荷→模型→生成 ini→Router→推理 `OK` 1.93 s→profile 追加；连续录屏 6:54 + 25 张截图 + JSON 证据；VM/VHDX/ISO/VMConnect/临时目录全部删除，D: 回收 25.29 GiB。仍缺 DSH 实际安装、GPU 冒烟与清理脚本化 |
 | T20 | 未开始 | — |
 
@@ -44,8 +44,10 @@ T11–T15 收尾（已提交）：向导视图在全新部署（无 `llama-serve
 `apply-update` 作业先 `--extract --chat <chatDir>` 引导注册表再更新；`LLAMACPP_GH_MIRROR` 可选镜像。
 第二轮 VM 实测（`files/t11t15/vm-acceptance-t11-t15-20261214.md`）：全新 Win11 25H2 VM 只用向导 UI
 从空目录到真实回答 `OK`（1.93 s / 73.56 tok/s），连续录屏 6:54、25 张截图；VM 与产物全部删除并核验。
-**仍未完成**：T17 真实 DSH 安装、T20 宿主 GPU 冒烟；
+**仍未完成**：T20 宿主 GPU 冒烟；
 宿主机私人部署保持未改动。
+T17（已提交）：`lib/skill-provider.js` 注册内置 `llama-cpp-windows-deployment` skill（`skills` 服务软依赖）；
+`tools/pack-release.mjs` 三包打包与白名单校验；隔离 DSH_HOME 真实安装 + DSH web 启动验证面板与技能目录。
 T14（已提交）：修复 cmd.exe `/c` 参数转义（否则带空格的 `vcvars64.bat` 路径无法执行）与 `cudaArchitecture('120')`；
 宿主机真实 CUDA 构建通过（4m17s，`ggml-cuda.dll`，`--list-devices` 识别 CUDA0 RTX 5060 Ti）。
 T08–T10（已提交）：新增 `GET /metrics` 与 `POST /metrics/compare` 两条路由（共 36 条）；

@@ -18,12 +18,57 @@ as an append-only dry-run/apply step. The panel UI is bilingual (T07):
 follows the system language (Chinese fallback) and `GET
 /api/dsh-llamacpp/setup/i18n/:lang` serves the dictionaries; a scanner test
 fails the build when a bare CJK literal is added to `client.js`. Metrics
-(T08–T10), a validated CUDA source build on a real machine (T14) and
-clean-machine acceptance (T19/T20) remain unfinished. See
+(T08–T10) are stored in `<userData>/metrics.jsonl` and compared through
+`POST /api/dsh-llamacpp/metrics/compare`. A real CUDA source build (T14) was
+verified on an RTX 5060 Ti (sm_120, `ggml-cuda.dll`). Packaging and the
+bundled skill provider were verified in a real DSH web profile (T17), see
+below. Clean-machine acceptance and the host GPU smoke (T19/T20) remain
+unfinished. See
 `../../.dev-notes/2026-12-12-dsh-llamacpp-suite/` for the specification and
 ticket list. When the launcher explicitly rejects a required structured
 parameter option, the panel reports an incompatible launcher rather than a
 generic JSON error (`launcher_contract_old`, including the router-knob flags).
+
+## Installing into DSH and the skill catalog
+
+The package ships the standalone skill payload under `skill/` (same bytes as
+the skill repository root). When the host exposes the `skills` service the
+plugin registers a bundled skill provider: `llama-cpp-windows-deployment`
+(rank 600, `skill/` as its resource base, SKILL.md frontmatter stripped from
+the loaded body). In a DSH web profile the skill appears in the session skill
+catalog (the `/` menu) and the panel appears under the "本地模型" panel entry.
+Hosts without a `skills` service still load the panel.
+
+Pack the three publishable packages (rewrites `workspace:*` to real versions,
+verifies tarball whitelists and the absence of install scripts):
+
+```sh
+node tools/pack-release.mjs --out dist/release
+```
+
+Install into an isolated or real DSH profile:
+
+```sh
+# before publish: install the packed tarballs directly
+dsh plugin --profile web add file:<path>/kan-h-dsh-llamacpp-0.1.0.tgz
+# after publish: one command brings panel + shim
+dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
+```
+
+`dsh plugin --profile web add` initializes the profile when needed, adds the
+package to `dsh.profile.bundles`, and needs no build-script approval (none of
+the three packages declares install/prepare scripts). Inspect the composed
+tree with `dsh --profile web --dump-config`.
+
+### Version matrix
+
+| Dimension | Current value | Source |
+| --- | --- | --- |
+| `skillVersion` | v3.17.3 | root `SKILL.md` header |
+| `suiteVersion` | 0.1.0 (each of the three packages versions independently) | `packages/*/package.json` |
+| `payloadVersion` | hash of the shipped loader files (`.payload.json` records it at install time) | `lib/setup/payload.js` |
+| `launcherContract` | probed by `llama_hub.py --help` (`--param-plan`, `--router-params`, ...) | `lib/router-knobs.js` |
+| `llamaBuild` | from `llama-server.exe --version` / `/props build_info` | install record, metrics `build` |
 
 ## First-run wizard
 
