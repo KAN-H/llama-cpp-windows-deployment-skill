@@ -12,24 +12,41 @@
 
 技能本身**不依赖** DSH 或本插件：见 [单独使用技能](#3-单独使用技能)。
 
+## 界面截图
+
+在干净的 Windows 11 虚拟机里、v1 验收时实拍（空机器、自备 GGUF、CPU 版）：
+
+| 向导 · 起点 | Router 在线 + 推理冒烟通过 | 服务 |
+| --- | --- | --- |
+| ![wizard](./media/screenshots/01-wizard.png) | ![router + smoke](./media/screenshots/02-wizard-router-smoke.png) | ![services](./media/screenshots/03-services.png) |
+| **模型** | **运维** | **在 DSH 里挂载** |
+| ![models](./media/screenshots/04-models.png) | ![ops](./media/screenshots/05-ops.png) | ![dsh panel](./media/screenshots/06-dsh-panel.png) |
+
+![从零向导流程（8 倍速）](./media/screenshots/wizard-flow.gif)
+
+![DSH 插件流程：面板 + 技能目录（2 倍速）](./media/screenshots/dsh-flow.gif)
+
+会话技能目录里的内置技能（在输入框输入 `/` 可见）：
+
+![DSH 技能目录](./media/screenshots/07-dsh-skill.png)
+
 ## 安装
 
 ### 1. DSH 插件（面板 + shim + 会话技能目录）
 
-本地打包三个 tarball（把 `workspace:*` 展开成实际版本、校验文件白名单、无安装脚本）：
-
-```sh
-node tools/pack-release.mjs --out dist/release
-```
-
 安装到 DSH profile（想隔离测试就设置临时 `DSH_HOME`）：
 
 ```sh
-# npm 发布前：直接安装本地 tarball
+# 一条命令装齐面板 + shim + 内置技能（已发布到 npm）
+dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
+```
+
+从源码检出安装（或想直接装 tarball 而不走 registry）：
+
+```sh
+node tools/pack-release.mjs --out dist/release
 dsh plugin --profile web add file:<abs-path>/kan-h-dsh-llamacpp-0.1.0.tgz
 dsh plugin --profile web add file:<abs-path>/kan-h-dsh-local-llm-shim-0.1.0.tgz
-# 发布后：一条命令装齐面板 + shim
-dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
 ```
 
 `dsh plugin --profile <name> add ...` 会在需要时初始化 profile，把包加入

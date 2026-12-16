@@ -183,5 +183,6 @@ translated in the client — this is a known boundary.
 - Server-supplied display strings are not localized (see UI / i18n).
 - `*.test.js` files under `lib/` and `core/` are included in the packed
   tarball because the `files` whitelist lists whole directories.
-- `llama-cpp-windows-deployment-skill` npm publication is not configured yet;
-  Git checkout + local pack is the supported path.
+- The three plugin packages are published on npm as `@kan-h/*@0.1.0`
+  (2026-12-16); the skill itself is still distributed by Git checkout and
+  bundled inside `@kan-h/dsh-llamacpp` under `skill/`.

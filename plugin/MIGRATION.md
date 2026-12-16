@@ -30,10 +30,11 @@ If your `cordis.patch.yml` already mounts an older custom llama.cpp plugin:
 3. Install the suite into the same profile:
 
    ```sh
+   # from npm (published):
+   dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
+   # or from locally packed tarballs:
    dsh plugin --profile web add file:<release-dir>/kan-h-dsh-llamacpp-0.1.0.tgz
    dsh plugin --profile web add file:<release-dir>/kan-h-dsh-local-llm-shim-0.1.0.tgz
-   # or, once published:
-   dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
    ```
 
    `dsh plugin add` reconciles `dsh.profile.bundles` automatically; confirm

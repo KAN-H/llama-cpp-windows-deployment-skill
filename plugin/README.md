@@ -13,25 +13,41 @@ of use, from one core:
 
 The same skill works **without** DSH or this plugin: see [standalone skill](#3-standalone-skill).
 
+## Screenshots
+
+Captured in a clean Windows 11 VM during the v1 acceptance run (empty machine, self-provided GGUF, CPU build):
+
+| Wizard — start | Router online, smoke test passed | Services |
+| --- | --- | --- |
+| ![wizard](./media/screenshots/01-wizard.png) | ![router + smoke](./media/screenshots/02-wizard-router-smoke.png) | ![services](./media/screenshots/03-services.png) |
+| **Models** | **Ops** | **Mounted in DSH** |
+| ![models](./media/screenshots/04-models.png) | ![ops](./media/screenshots/05-ops.png) | ![dsh panel](./media/screenshots/06-dsh-panel.png) |
+
+![First-run wizard flow (8× speed)](./media/screenshots/wizard-flow.gif)
+
+![DSH plugin flow: panel + skill catalog (2× speed)](./media/screenshots/dsh-flow.gif)
+
+The bundled skill in the session catalog (type `/` in the composer):
+
+![DSH skill catalog](./media/screenshots/07-dsh-skill.png)
+
 ## Install
 
 ### 1. DSH plugin (panel + shim + skill in the session catalog)
 
-Pack the three tarballs locally (rewrites `workspace:*` specs, checks the file
-whitelist, no install scripts):
-
-```sh
-node tools/pack-release.mjs --out dist/release
-```
-
 Install into a DSH profile (use an isolated `DSH_HOME` if you want a sandbox):
 
 ```sh
-# before npm publication: install the packed tarballs directly
+# one command brings panel + shim + bundled skill (published on npm)
+dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
+```
+
+From a source checkout (or to install the tarballs instead of the registry):
+
+```sh
+node tools/pack-release.mjs --out dist/release
 dsh plugin --profile web add file:<abs-path>/kan-h-dsh-llamacpp-0.1.0.tgz
 dsh plugin --profile web add file:<abs-path>/kan-h-dsh-local-llm-shim-0.1.0.tgz
-# after publication: one command brings panel + shim
-dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
 ```
 
 `dsh plugin --profile <name> add ...` initializes the profile when needed,

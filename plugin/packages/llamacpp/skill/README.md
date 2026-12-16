@@ -59,8 +59,12 @@
 The same skill can be used three ways:
 
 - **Skill only** — copy the root payload (`SKILL.md`, `references/`, `scripts/`, ...) into your agent's skills directory as `llama-cpp-windows-deployment`.
-- **DSH plugin** — install the packed tarballs (`node plugin/tools/pack-release.mjs --out <dir>`, then `dsh plugin --profile web add file:<dir>/kan-h-dsh-llamacpp-0.1.0.tgz` and the shim tarball; or `@kan-h/dsh-llamacpp-suite` once published). The panel appears under "本地模型 / Local models" and the skill shows up in the session skill catalog.
+- **DSH plugin** — `dsh plugin --profile web add @kan-h/dsh-llamacpp-suite` (published on npm; or install the packed tarballs from `node plugin/tools/pack-release.mjs --out <dir>`). The panel appears under "本地模型 / Local models" and the skill shows up in the session skill catalog.
 - **Standalone Web UI** — `node plugin/packages/llamacpp/bin/serve.mjs --root <launcherRoot> --allow-writes --allow-launch` and open the printed loopback URL.
+
+![First-run wizard](./plugin/media/screenshots/01-wizard.png)
+
+*First-run wizard in a clean Windows 11 VM — empty machine, self-provided GGUF, CPU build. More screenshots and GIFs: [plugin/README.md](./plugin/README.md#screenshots).*
 
 The first-run wizard covers environment detection, downloading the latest Windows llama.cpp release (or building from source), installing the launcher payload, importing a GGUF you provide, generating `models-config.ini`, starting the Router and running an inference smoke test. See [plugin/README.md](./plugin/README.md) (or [中文](./plugin/README.zh.md)), [DEVELOPING.md](./plugin/DEVELOPING.md) and [MIGRATION.md](./plugin/MIGRATION.md).
 

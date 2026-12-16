@@ -23,10 +23,11 @@
 3. 把套件装进同一个 profile：
 
    ```sh
+   # 直接从 npm 安装（已发布）：
+   dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
+   # 或安装本地打包的 tarball：
    dsh plugin --profile web add file:<release-dir>/kan-h-dsh-llamacpp-0.1.0.tgz
    dsh plugin --profile web add file:<release-dir>/kan-h-dsh-local-llm-shim-0.1.0.tgz
-   # 发布后可用一条命令：
-   dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
    ```
 
    `dsh plugin add` 会自动把新依赖并入 `dsh.profile.bundles`；用

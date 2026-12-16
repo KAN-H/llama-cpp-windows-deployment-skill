@@ -148,4 +148,5 @@ node tools/pack-release.mjs --out <dir>
 
 - 服务端返回的展示文案未本地化（见 UI / i18n）。
 - `lib/`、`core/` 下的 `*.test.js` 因 `files` 白名单列了整目录而会被打进 tarball。
-- `llama-cpp-windows-deployment-skill` 尚未配置 npm 发布；当前支持 Git 检出 + 本地打包。
+- 三个插件包已发布到 npm（`@kan-h/*@0.1.0`，2026-12-16）；技能本身仍通过 Git 检出分发，
+  并随 `@kan-h/dsh-llamacpp` 的 `skill/` 一起打包。
