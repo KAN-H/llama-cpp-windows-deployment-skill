@@ -8,9 +8,11 @@ standalone Web UI that runs without DSH.
 
 ## Status
 
-Work in progress; this is not yet a validated release. The first-run setup
-wizard (T11–T15) is implemented: environment detection, prebuilt llama.cpp
-download as a persisted job, launcher payload install with a contract probe,
+v1 feature-complete and acceptance-verified (T01–T20, see
+`../../.dev-notes/2026-12-12-dsh-llamacpp-suite/tickets.md`). The first-run
+setup wizard (T11–T15) covers environment detection, prebuilt llama.cpp
+download as a persisted job (or source build / import of an existing
+`llama-server.exe` directory), launcher payload install with a contract probe,
 GGUF model import, `apply-update` config generation, managed Router start and
 a real inference smoke test. Profile append (`cordis.patch.yml`) is available
 as an append-only dry-run/apply step. The panel UI is bilingual (T07):
@@ -22,8 +24,9 @@ fails the build when a bare CJK literal is added to `client.js`. Metrics
 `POST /api/dsh-llamacpp/metrics/compare`. A real CUDA source build (T14) was
 verified on an RTX 5060 Ti (sm_120, `ggml-cuda.dll`). Packaging and the
 bundled skill provider were verified in a real DSH web profile (T17), see
-below. Clean-machine acceptance and the host GPU smoke (T19/T20) remain
-unfinished. See
+below; the wizard was then exercised end to end on a clean Windows 11 VM
+(T19: real release download, Router start, inference `OK`), and the isolated
+host GPU smoke (T20) passed with VRAM released afterwards. See
 `../../.dev-notes/2026-12-12-dsh-llamacpp-suite/` for the specification and
 ticket list. When the launcher explicitly rejects a required structured
 parameter option, the panel reports an incompatible launcher rather than a

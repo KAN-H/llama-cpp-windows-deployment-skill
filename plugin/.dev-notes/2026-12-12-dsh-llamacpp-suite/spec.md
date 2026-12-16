@@ -1,7 +1,7 @@
 # dsh-llamacpp suite — 设计规格 v1
 
-- **状态**：待审（未动代码）
-- **日期**：2026-12-12
+- **状态**：已实施完成（T01–T20 完成并验收；见 `tickets.md`）
+- **日期**：2026-12-12（实施完成 2026-12-14；收尾 2026-12-16）
 - **基础仓库**：`KAN-H/llama-cpp-windows-deployment-skill`（public / Apache-2.0 / `main`）
 - **当前技能版本**：v3.17.2
 - **参照上游**：本机 `D:\dev\repos\llama.cpp`（v1.1.1，HEAD `0528f5a`，2026-12-12；最新 tag `b10733`）

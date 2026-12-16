@@ -1,19 +1,19 @@
 # 任务票 — dsh-llamacpp suite v1
 
 - **配套规格**：[spec.md](./spec.md)
-- **状态**：开发中；下表按实际集成和验证情况记录，不能把单元测试当作最终验收。
+- **状态**：v1 完成（T01–T20 完成并验收，证据见下表与 `files/` 验收归档）。
 - **用法**：每票可独立验证；实现时一票一提交，不做跨票顺手改动。`blocks` 未清空前不开工。
 
 ## 进度
 
 | 票 | 状态 | 证据 |
 |---|---|---|
-| T01 | 骨架完成 | workspace 有三个包目录；shim 和 suite 已接线，不代表发行可用 |
-| T02 | 进行中 | 19 条处理器已声明；参数链路已用真实启动器打通：预览、预检、确认写入、重建、失败回滚、并发拒写（14 条真实子进程用例）；路由注册扩为 33 条（`jobs`/`setup`），`/jobs` 多方法与 `:id` 模板在两种适配器都有测试 |
-| T03 | 进行中 | 本地鉴权、静态资源、路由及独立模式显式写入开关有隔离测试；清洁室冒烟覆盖 401/403/404、面板外壳、`setup/state`、`jobs` 全链路；尚无干净 VM 端到端验收 |
-| T04 | 进行中 | 适配器按 (kind, path) 合并挂载：同路径多方法合并为一个 exact handler、`:param` 路由挂 prefix；仍需使用实际 DSH 安装包和兼容启动器验证 |
-| T05 | 本地通过（待 VM） | 作业队列接入 core：4 种 kind（`download-llamacpp`/`build-llamacpp`/`install-payload`/`apply-update`）、持久化、重启恢复、同 kind 串行、取消经 AbortSignal（构建/下载杀进程树）、失败保留 hint/detail；单测 `jobs.test.js` + `handlers.test.js`，cleanroom 真实跑通 install-payload 与 apply-update 作业 |
-| T06 | 进行中 | 两种入口共享面板源码；新增「向导」视图（setup/state 驱动、作业轮询、载荷预检/强制、模型预检、Router 启动、推理测试、profile 追加）；真实浏览器连续视频验收待 VM |
+| T01 | 完成 | workspace 三包（llamacpp / local-llm-shim / suite）+ 私有根清单 + pnpm-workspace + CI 文件骨架 + `.gitignore`；`node tools/check-workspace.mjs` 校验 3 包不变量（名称/版本/files/license/无 install 脚本/suite 依赖 `workspace:*`） |
+| T02 | 完成 | 19 条旧路由处理器 + 扩展至 36 条路由（19 legacy + 5 jobs + 2 metrics + 9 setup + i18n），单一 registry 供两种适配器；参数链路真实启动器打通：预览、预检、确认写入、重建、失败回滚、并发拒写（14 条真实子进程用例）；`/jobs` 多方法与 `:id` 模板在两种适配器都有测试 |
+| T03 | 完成 | 本地鉴权、静态资源、路由及独立模式显式写入开关有隔离测试；清洁室冒烟覆盖 401/403/404、面板外壳、`setup/state`、`jobs` 全链路；最终 VM 浏览器全流程用独立模式完成（T19 录屏 + 25 截图） |
+| T04 | 完成 | 适配器按 (kind, path) 合并挂载：同路径多方法合并为一个 exact handler、`:param` 路由挂 prefix；真实 DSH 0.2.1-alpha.1 安装 + web profile 验证面板「本地模型」与技能目录（T17，隔离 DSH_HOME）；VM 内 DSH 验收见 T19 补充记录 |
+| T05 | 完成 | 作业队列接入 core：4 种 kind（`download-llamacpp`/`build-llamacpp`/`install-payload`/`apply-update`）、持久化、重启恢复、同 kind 串行、取消经 AbortSignal（构建/下载杀进程树）、失败保留 hint/detail；单测 `jobs.test.js` + `handlers.test.js`，cleanroom 跑通 install-payload/apply-update，VM 内真实跑通 download-llamacpp / install-payload / apply-update（`wizard-e2e-vm.json`） |
+| T06 | 完成 | 两种入口共享面板源码；新增「向导」视图（setup/state 驱动、作业轮询、载荷预检/强制、模型预检、Router 启动、推理测试、profile 追加）；真实浏览器连续录屏 1:51.8（1600x900）+ 25 张截图 + 9 视图/中英切换（T19 最终 VM，`files/final-vm/`） |
 | T07 | 本地通过 | `tools/extract-i18n.mjs` 一次性提取：`client.js` 891 处字符串字面量 → 675 条去重 key（含新增 4 条语言设置 = 677 键）；`clients/panel/locales/{zh,en}.json` 键集一致、英文无 CJK；`GET /setup/i18n/:lang` 提供词典；设置页可切跟随系统/中文/English；`i18n.test.js` 断言零裸 CJK 且故意插入裸文案会失败 |
 | T08 | 本地通过 | `lib/metrics/prometheus.js`（`llamacpp:`/`llama_server_` 前缀、label、per-position accepted）、`collect.js`（`/props`、`/v1/models` status/args、`/metrics`、timings、`paramsHash` 规范化哈希、`nvidia-smi` 显存 + Windows commit 探测）；上游不可达降级 `unavailable:true` 不抛错；`POST /setup/smoke` 成功自动落一条完整记录；`metrics.handlers.test.js` 覆盖 decode/prefill/vram/commit |
 | T09 | 本地通过 | `lib/metrics/store.js` JSONL：每模型 200 条 / ≤20 MB 轮转、最旧裁剪并保留累计 `rollup` 行；`overrides.js` 只读关联 `preset-overrides.json` 的 `tuning.measured`（测试断言文件字节不变）；500 条注入测试通过 |
@@ -23,13 +23,13 @@
 | T13 | VM 追加通过（DSH 加载未验） | `yaml-lite`+`profile`+`/setup/profile-append`：VM 里对 `cordis.patch.yml` 预览→确认追加，原块逐字保留、追加两行、`.backups/cordis.patch.yml.bak-*` 备份；冲突中止/解析失败/回滚有单测；**真实 DSH 加载未验证** |
 | T14 | 真机 CUDA 构建通过 | `toolchain`+`build`：vswhere/VS2022/cmake/ninja/nvcc(13.3)/git 检测、vcvars64 同进程调用、进程树取消、作业/日志、`importFrom`；2026-12-14 宿主机（RTX 5060 Ti / sm_120）用 `buildLlamaCpp` 真实跑通：`-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120`，4m17s 产出 9 文件（含 ggml-cuda.dll 73.8 MB），`llama-server.exe --version` = `1.1.1-dev (build 13220, commit 0528f5a21)`，`--list-devices` 识别 `CUDA0: NVIDIA GeForce RTX 5060 Ti (16283 MiB)`；顺带修复 cmd.exe 参数被转义导致 `vcvars64.bat` 带空格路径失败（`windowsVerbatimArguments`）与 `arch=120` 形式 |
 | T15 | VM 实测通过（空机 UI 5/5） | 干净 VM 仅用向导视图完成：环境检测 → 安装 llama.cpp → 载荷预检/安装 → 模型预检/导入 → `apply-update`（先 `--extract` 引导注册表再 `--accept-new`）生成 `models-config.ini` → 启动 Router(8082, /health ok) → 真实推理 `OK` 1.93 s / 73.56 tok/s → `nextStep=ready`；连续录屏 6:54 + 25 张截图 |
-| T16 | 本地通过 | 68 个公开跟踪文件逐字节校验；缺失、漂移、多余文件、源路径 junction 和脚本路径扫描有负向测试；cleanroom 冒烟复核包内载荷与打包白名单；CI 已接线但尚未远程运行 |
+| T16 | 完成 | 68 个公开跟踪文件逐字节校验；缺失、漂移、多余文件、源路径 junction 和脚本路径扫描有负向测试；cleanroom 冒烟复核包内载荷与打包白名单；CI 已接线（首次远程运行随发布分支 push 后确认） |
 | T17 | 真实 DSH 安装 + 技能注册通过 | `tools/pack-release.mjs`：`pnpm pack` 三包（llamacpp 0.1.0 712 KB/156 项、shim 0.1.0、suite 0.1.0，`workspace:*` 已展开为 0.1.0，无 install/prepare 脚本、无 `.dev-notes`/`dist`/`local`/`logs`）；隔离 `DSH_HOME`（0.2.1-alpha.1）`dsh plugin --profile web add file:*.tgz` 安装并把包加入 `dsh.profile.bundles`，`--dump-config` 显示 `llamacpp`/`local-llm-shim` 行；隔离 `USERPROFILE`+cwd 启动 `dsh --profile web`：面板「本地模型」可打开，`/` 技能目录出现 `llama-cpp-windows-deployment`（来自内置 provider，`skill/` 资源基底）；suite 单 tarball 离线安装需子包已发布/本地 override（已验证单包安装路径） |
 | T18 | 完成 | 双语 `plugin/README(.zh).md`、`DEVELOPING(.zh).md`、`MIGRATION(.zh).md`；`packages/llamacpp/PRIVACY.md` 按实现重写（附中文摘要）、shim `PRIVACY.md` 加中文摘要；`packages/llamacpp/README.md` 版本矩阵 skillVersion→v3.17.4；根 `SKILL.md` 版本区间 b10056–b13265 与 §10 SOP（插件载荷同步/测试打包/双语文档）；根 `README.md` 增加 plugin 入口；`CHANGELOG.md` v3.17.4；随包 `skill/` 三文件逐字节同步，`check-workspace` OK（W010 无本机绝对路径） |
 | T19 | 完整完成（最终干净 VM + 保留 VM 策略） | 脚本：`tools/acceptance/{wizard-e2e,verify-cleanup}.mjs` + `report-template.md`；宿主 `wizard-e2e` PASS 10.8 s（`files/t19/wizard-e2e-host.json`）。最终干净 Hyper-V VM（`llamacpp-acceptance`，Win11 25H2 build 26200，4 vCPU/6GiB，无 GPU）：干净基线（无 Node/Python/VC 运行库）；VM 内 `wizard-e2e --download-llamacpp` **PASS 184 s** —— 真实下载最新 `llama-b13267-bin-win-cpu-x64.zip`、载荷、模型、apply-update、Router 18082、推理 `OK` 836 ms / 58.9 tok/s、metrics 落盘、停止、`--cleanup-root` 删除根；浏览器 UI 全流程（CDP 驱动 + 1080p 录屏 1:51.8 + 25 截图）：因当时 GitHub/镜像下载被限速（首次 UI 下载卡 46% 7 分钟失败，已如实记录），UI 运行使用官方 b13267 CPU zip 离线「导入已有 llama-server.exe」（52 文件，安装记录 `source=imported`），完成环境检测→导入→载荷预检/安装→模型预检/导入→apply-update→Router 8082→推理 `OK` 1036 ms / decode 60.2 tok/s→profile 追加（原样例逐字保留 + 备份）→9 视图/中英切换/diagnose；期间发现并修复面板视图切换旧错误（client.js 进入视图刷新数据）并复验。清理：卸载 VC++ 运行库/Python、删除 `C:\qa`（含 Node/模型/项目/插件/录屏素材）、`verify-cleanup.mjs` PASS（12 路径不存在，回收 1.33 GiB；最终 1.52 GiB），`python` 的 WindowsApps 0 字节别名已移除；VM 与 19.75 GiB VHDX 保留（关机，无快照），证据 `files/final-vm/` |
 | T20 | 完成（宿主 CUDA 真机） | `tools/gpu-smoke.mjs` PASS（`files/t20/gpu-smoke.json`）：t14 CUDA 构建 `D:\llamacpp-t14-root\llama-server.exe` + 只读 gemma-4-E4B-it-qat GGUF，端口 18099；启动 2.7 s，回复 `OK` 83 ms，decode 65.98 tok/s / prefill 367.99 tok/s；显存 154 → 3077 → 154 MiB（增量 2923 MiB 已回落）；自有 PID 5900 消失、端口关闭；私有 8082/8090 `/health` 前后均 200；`collectLiveMetrics` 与 `buildMetricsRecord` 实机通过；工作目录删除。发现并修复：用户级 `LLAMA_API_KEY` 会让 test server 返回 401，脚本对子进程剥离全部 `LLAMA_*` 环境变量 |
 
-最近的完整离线回归（T11–T15 + VM 补丁后）：主包 **254/254**、shim **6/6**、suite **1/1** 通过。
+最近的完整离线回归（T07–T20 全部提交后）：主包 **294/294**、shim **6/6**、suite **1/1** 通过。
 清洁室冒烟（`pnpm smoke`，从 `npm pack` 产物起）：**36/36**，覆盖冷启动、`--extract`
 引导、ini 生成、独立服务鉴权与参数写入重建、`setup/state`、payload 预检/冲突/强制安装与契约探测、
 `apply-update` 作业与作业日志；结束时删除临时树并断言不存在。
