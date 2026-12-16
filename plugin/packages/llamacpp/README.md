@@ -16,7 +16,7 @@ download as a persisted job (or source build / import of an existing
 GGUF model import, `apply-update` config generation, managed Router start and
 a real inference smoke test. Profile append (`cordis.patch.yml`) is available
 as an append-only dry-run/apply step. The panel UI is bilingual (T07):
-`clients/panel/locales/{zh,en}.json` hold the 677 stable keys, the client
+`clients/panel/locales/{zh,en}.json` hold the 679 stable keys, the client
 follows the system language (Chinese fallback) and `GET
 /api/dsh-llamacpp/setup/i18n/:lang` serves the dictionaries; a scanner test
 fails the build when a bare CJK literal is added to `client.js`. Metrics

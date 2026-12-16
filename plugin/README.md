@@ -132,7 +132,7 @@ Job outputs, records and logs live under `<userDataDir>` (default
   response `timings`, canonical `paramsHash`, JSONL store (200/model, ≤20 MB,
   cumulative rollup), comparison API (`/metrics/compare`).
 - Bilingual UI (zh/en, system language, Chinese fallback) driven by
-  `clients/panel/locales/{zh,en}.json` (677 stable keys).
+  `clients/panel/locales/{zh,en}.json` (679 stable keys).
 
 ## Documentation
 

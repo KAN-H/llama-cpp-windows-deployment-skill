@@ -15,7 +15,7 @@ plugin/
     llamacpp/                  @kan-h/dsh-llamacpp — 插件 + 独立服务
       index.js                 DSH 扩展：工具、路由、内置技能 provider
       client.js                面板 UI（宿主 React；只发 fetch）
-      clients/panel/locales/   zh.json / en.json（677 键，一一对应）
+      clients/panel/locales/   zh.json / en.json（679 键，一一对应）
       core/                    core.js、jobs/{runner,store}.js、routes/{registry,dispatch,match,guards}.js、
                                adapters/{dsh,standalone,static}.js
       lib/                     setup/*、metrics/*、launcher/hub/router 辅助、i18n.js、skill-provider.js

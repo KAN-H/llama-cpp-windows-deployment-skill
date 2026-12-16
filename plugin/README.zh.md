@@ -104,7 +104,7 @@ node packages/llamacpp/bin/serve.mjs --root <launcherRoot> --port 8099 \
 - 持久化作业（`download-llamacpp`、`build-llamacpp`、`install-payload`、`apply-update`）：日志、取消（杀进程树）、重启恢复。
 - 指标：Prometheus `/metrics` 解析、`/props`、`/v1/models` status、响应 `timings`、规范化 `paramsHash`、
   JSONL 存储（每模型 200 条、≤20 MB、累计 rollup）、对比 API（`/metrics/compare`）。
-- 中英双语 UI（跟随系统、中文兜底），词典 `clients/panel/locales/{zh,en}.json`（677 个稳定 key）。
+- 中英双语 UI（跟随系统、中文兜底），词典 `clients/panel/locales/{zh,en}.json`（679 个稳定 key）。
 
 ## 文档
 

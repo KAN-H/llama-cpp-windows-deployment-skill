@@ -16,7 +16,7 @@ plugin/
     llamacpp/                  @kan-h/dsh-llamacpp — plugin + standalone server
       index.js                 DSH extension: tools, routes, bundled skill provider
       client.js                panel UI (React via host; fetch only)
-      clients/panel/locales/   zh.json / en.json (677 keys, 1:1)
+      clients/panel/locales/   zh.json / en.json (679 keys, 1:1)
       core/                    core.js, jobs/{runner,store}.js, routes/{registry,dispatch,match,guards}.js,
                                adapters/{dsh,standalone,static}.js
       lib/                     setup/*, metrics/*, launcher/hub/router helpers, i18n.js, skill-provider.js
