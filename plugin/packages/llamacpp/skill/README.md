@@ -62,7 +62,7 @@ The same skill can be used three ways:
 - **DSH plugin** — `dsh plugin --profile web add @kan-h/dsh-llamacpp-suite` (published on npm; or install the packed tarballs from `node plugin/tools/pack-release.mjs --out <dir>`). The panel appears under "本地模型 / Local models" and the skill shows up in the session skill catalog.
 - **Standalone Web UI** — `node plugin/packages/llamacpp/bin/serve.mjs --root <launcherRoot> --allow-writes --allow-launch` and open the printed loopback URL.
 
-![First-run wizard](./plugin/media/screenshots/01-wizard.png)
+![First-run wizard](https://raw.githubusercontent.com/KAN-H/llama-cpp-windows-deployment-skill/main/plugin/media/screenshots/01-wizard.png)
 
 *First-run wizard in a clean Windows 11 VM — empty machine, self-provided GGUF, CPU build. More screenshots and GIFs: [plugin/README.md](./plugin/README.md#screenshots).*
 
