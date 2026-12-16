@@ -40,6 +40,13 @@ Check the composed tree with `dsh --profile web --dump-config`; the panel opens
 from the "本地模型 / Local models" entry in the panel menu, and the skill appears
 in the session skill catalog (type `/` in the composer).
 
+DSH prerequisites (verified against `@deepseek-ai/dsh` 0.3.0-rc.3 on Windows):
+
+- Node.js matching the DSH CLI's `engines` range. 0.3.0-rc.3 requires
+  `^24.22.3 || >=26.13.1`; Node 22 starts but `dsh --version` prints nothing.
+- `pnpm` on `PATH` (`npm i -g pnpm@11`). `dsh plugin ... add` forwards to
+  pnpm and fails with "pnpm is not recognized" when it is missing.
+
 Package-level configuration lives in `cordis.patch.yml` / your profile's
 `cordis.patch.yml`. Both capability switches are **off** by default:
 

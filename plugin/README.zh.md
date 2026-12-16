@@ -37,6 +37,13 @@ dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
 `dsh --profile web --dump-config` 检查组合树；面板入口位于面板菜单的“本地模型”，
 技能出现在会话技能目录中（在输入框输入 `/` 可见）。
 
+DSH 前置条件（在 Windows 上用 `@deepseek-ai/dsh` 0.3.0-rc.3 实测）：
+
+- Node.js 要匹配 DSH CLI 的 `engines` 区间。0.3.0-rc.3 要求 `^24.22.3 || >=26.13.1`；
+  Node 22 能启动但 `dsh --version` 无输出。
+- `PATH` 中要有 `pnpm`（`npm i -g pnpm@11`）。`dsh plugin ... add` 内部转发给 pnpm，
+  缺少时会报 “pnpm 不是内部或外部命令”。
+
 `cordis.patch.yml` / profile 的 `cordis.patch.yml` 控制插件配置。两个能力开关默认**关闭**：
 
 ```yaml

@@ -63,6 +63,12 @@ package to `dsh.profile.bundles`, and needs no build-script approval (none of
 the three packages declares install/prepare scripts). Inspect the composed
 tree with `dsh --profile web --dump-config`.
 
+DSH prerequisites (verified against `@deepseek-ai/dsh` 0.3.0-rc.3 on a clean
+Windows 11 VM): Node.js must match the DSH CLI's `engines` range (0.3.0-rc.3
+requires `^24.22.3 || >=26.13.1`; Node 22 starts but prints nothing for
+`dsh --version`), and `pnpm` must be on `PATH` because `dsh plugin ... add`
+forwards to pnpm.
+
 ### Version matrix
 
 | Dimension | Current value | Source |
