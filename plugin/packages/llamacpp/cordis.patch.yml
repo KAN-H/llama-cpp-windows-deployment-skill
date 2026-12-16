@@ -1,0 +1,42 @@
+# dsh-llamacpp bundle patch.
+#
+# Every new row must sit under `insert:`. A bare `- id:` is read as an override
+# of an existing row and is silently skipped when the composition has no such
+# row — the plugin then never mounts.
+#
+# Capabilities are off by default: with both switches false the plugin is
+# read-only (no service start, no launcher writes). Turn them on per profile
+# only when you want the panel to act.
+- insert:
+    - id: llamacpp
+      name: '@kan-h/dsh-llamacpp'
+      config:
+        # Launcher root: the directory holding llama-hub.bat and launcher/.
+        # Empty = read LLAMACPP_ROOT, and if that is empty too the tools return
+        # a readable error instead of guessing a path.
+        launcherRoot: ''
+        entryScript: 'launcher/llama_hub.py'
+        # Empty = <launcherRoot>/.venv/Scripts/python.exe, then PATH python.
+        pythonPath: ''
+        routerBase: 'http://127.0.0.1:8082'
+        # Optional shim; leave the default, an empty string disables the probe.
+        shimStatusUrl: 'http://127.0.0.1:8090/shim/status'
+        ports:
+          gemma4: 8080
+          embed: 8081
+          router: 8082
+          qwen: 8084
+          cpu: 8086
+        # Capability switch 1: registers llamacpp_launch and enables the
+        # start / switch-model / wake / stop actions (occupies VRAM).
+        allowLaunch: false
+        # Capability switch 2: allows --yes and parameter writes. Writes are
+        # backed up by the launcher, but the switch must be deliberate.
+        allowLauncherWrites: false
+        # Name of the router API key: DSH credentials service first, then a
+        # process environment variable of the same name.
+        routerApiKeyEnv: 'LOCAL_LLM_8082_API_KEY'
+        timeoutMs: 60000
+        maxOutputChars: 16000
+        logFiles: []
+        logPath: ''

@@ -1,0 +1,40 @@
+{
+  "name": "@kan-h/dsh-llamacpp",
+  "version": "0.1.0",
+  "description": "DSH plugin and standalone Web UI for llama.cpp on Windows: model router management, parameter tuning, install guide, run metrics.",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "llamacpp-panel": "./bin/serve.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "bin",
+    "lib",
+    "core",
+    "clients",
+    "skill",
+    "README.md",
+    "PRIVACY.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "(MIT AND Apache-2.0)",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  }
+}

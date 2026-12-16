@@ -1,0 +1,63 @@
+{
+ "probe": "moecache_ab.py",
+ "date": "2026-12-05",
+ "question": "Was the 262K moe-cache regression caused by the cache being starved (only ~2.2 GiB free), or by the mechanism itself?",
+ "hardware": {
+  "gpu": "RTX 5060 Ti 16 GB (16,283 MiB reported)",
+  "ram_gib": 47.37,
+  "threads": 20
+ },
+ "build": "b12977",
+ "model": {
+  "name": "Qwen4-35B-A3B UD-Q4_K_XL",
+  "main": "<models-dir>/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+  "engram": "<models-dir>/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+  "mmproj": "<models-dir>/mmproj-BF16.gguf"
+ },
+ "fixed": {
+  "ctx": 65536,
+  "n_cpu_moe": 34,
+  "n_gpu_layers": 99,
+  "batch": 1024,
+  "ubatch": 1024,
+  "kv": "q8_0/q8_0",
+  "load_mode": "mmap",
+  "lazy_mode": "on",
+  "override_tensor": "per_layer_token_embd=CPU",
+  "spec": "draft-mtp n-max 2, draft-ub 64",
+  "prompt_tokens": 16560,
+  "n_predict": 192,
+  "temperature": 0.0,
+  "why_64k": "loading this config at 262K leaves ~2.2 GiB free; 64K leaves ~7 GiB, so the cache is the only thing being tested"
+ },
+ "rounds": [
+  {
+   "order": ["c0", "c3000", "c4000"],
+   "results": [
+    {"tag": "c0", "moe_cache_mib": 0, "startup_s": 5.8, "vram_after_load": 9136, "prompt_n": 16560, "predicted_n": 192, "prefill_tps": 855.4, "decode_tps": 71.80, "vram_peak": 9438, "draft_acceptance": 0.92537},
+    {"tag": "c3000", "moe_cache_mib": 3000, "startup_s": 6.4, "vram_after_load": 12134, "prompt_n": 16560, "predicted_n": 192, "prefill_tps": 905.7, "decode_tps": 50.53, "vram_peak": 12436, "draft_acceptance": 0.93939},
+    {"tag": "c4000", "moe_cache_mib": 4000, "startup_s": 6.2, "vram_after_load": 13136, "prompt_n": 16560, "predicted_n": 192, "prefill_tps": 917.9, "decode_tps": 60.83, "vram_peak": 13438, "draft_acceptance": 0.93939}
+   ]
+  },
+  {
+   "order": ["c4000", "c3000", "c0"],
+   "note": "same sites, reversed order: separates an ordering/warm-up effect from a real cache effect",
+   "results": [
+    {"tag": "c4000", "moe_cache_mib": 4000, "startup_s": 6.2, "vram_after_load": 13136, "prompt_n": 16560, "predicted_n": 192, "prefill_tps": 963.2, "decode_tps": 62.53, "vram_peak": 13438, "draft_acceptance": 0.93939},
+    {"tag": "c3000", "moe_cache_mib": 3000, "startup_s": 6.0, "vram_after_load": 12134, "prompt_n": 16560, "predicted_n": 192, "prefill_tps": 969.9, "decode_tps": 54.76, "vram_peak": 12436, "draft_acceptance": 0.93939},
+    {"tag": "c0", "moe_cache_mib": 0, "startup_s": 5.8, "vram_after_load": 9136, "prompt_n": 16560, "predicted_n": 192, "prefill_tps": 960.4, "decode_tps": 72.68, "vram_peak": 9438, "draft_acceptance": 0.92537}
+   ]
+  }
+ ],
+ "reading": {
+  "decode_vs_cache0_same_round": {
+   "3000": ["-29.6%", "-24.7%"],
+   "4000": ["-15.3%", "-14.0%"]
+  },
+  "decode_conclusion": "cache off is fastest in both orders; the penalty is 14-30% and reproduces regardless of order",
+  "prefill_conclusion": "withdrawn as a cache effect: the whole first round sits ~50 t/s below the second (855/906/918 vs 960/970/963) while the cache setting does not order the values. Batch-level drift (page cache / clocks) is the likely cause and was not isolated",
+  "non_monotonic": "3000 MiB is worse than 4000 MiB, so this is not a 'bigger cache is better' curve - do not tune the size to rescue it",
+  "cross_check": "cache 0 at 64K decodes 72.68 vs 72.62 measured at 262K with the same n-cpu-moe -> ctx size does not change decode here, the number of CPU-resident experts does",
+  "limits": "one prompt, one machine, one sample per site per round. Enough to reject 'cache is free' and 'the 262K result was only a size problem'; not enough to model the cache's hit-rate curve"
+ }
+}

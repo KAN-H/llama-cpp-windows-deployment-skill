@@ -37,6 +37,8 @@ Registry: launcher-models.json lives next to this script.
 """
 
 import argparse
+import contextlib
+import hashlib
 import json
 import math
 import os
@@ -143,8 +145,22 @@ def ts():
 
 def backup_file(path):
     BACKUP.mkdir(exist_ok=True)
-    dst = BACKUP / f"{Path(path).name}.bak-{ts()}"
-    shutil.copy2(path, dst)
+    prefix = f"{Path(path).name}.bak-{ts()}"
+    suffix = 0
+    while True:
+        dst = BACKUP / (prefix if suffix == 0 else f"{prefix}-{suffix}")
+        try:
+            target = dst.open("xb")
+            break
+        except FileExistsError:
+            suffix += 1
+    try:
+        with target, Path(path).open("rb") as source:
+            shutil.copyfileobj(source, target)
+        shutil.copystat(path, dst)
+    except BaseException:
+        dst.unlink(missing_ok=True)
+        raise
     return dst
 
 
@@ -255,12 +271,94 @@ def load_overrides():
         return json.load(f)
 
 
-def save_overrides(ovr):
-    if OVERRIDES_PATH.exists():
-        backup_file(OVERRIDES_PATH)
-    with OVERRIDES_PATH.open("w", encoding="utf-8", newline="\n") as f:
-        json.dump(ovr, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+class OverridesChangedError(RuntimeError):
+    pass
+
+
+@contextlib.contextmanager
+def overrides_lock():
+    lock_path = BASE / ".preset-overrides.lock"
+    with lock_path.open("a+b") as lock:
+        lock.seek(0, os.SEEK_END)
+        if lock.tell() == 0:
+            lock.write(b"\0")
+            lock.flush()
+        lock.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            lock.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def serialize_overrides(ovr):
+    return (json.dumps(ovr, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def save_overrides(ovr, expected_sha=None):
+    data = serialize_overrides(ovr)
+    with overrides_lock():
+        def verify_expected():
+            if expected_sha is not None:
+                try:
+                    digest = hashlib.sha256(OVERRIDES_PATH.read_bytes()).hexdigest()
+                except FileNotFoundError:
+                    digest = ""
+                if digest != expected_sha:
+                    raise OverridesChangedError("preset-overrides.json changed since planning")
+
+        verify_expected()
+        backup = backup_file(OVERRIDES_PATH) if OVERRIDES_PATH.exists() else None
+        if backup is not None and expected_sha is not None:
+            if hashlib.sha256(backup.read_bytes()).hexdigest() != expected_sha:
+                raise OverridesChangedError("preset-overrides.json changed during backup")
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                    mode="wb", prefix=".preset-overrides-", suffix=".tmp",
+                    dir=str(OVERRIDES_PATH.parent), delete=False) as temp:
+                temp_path = Path(temp.name)
+                temp.write(data)
+                temp.flush()
+                os.fsync(temp.fileno())
+            verify_expected()
+            os.replace(temp_path, OVERRIDES_PATH)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+        return backup
+
+
+def write_apply_stamp(ini_path):
+    """Record that this overrides version was processed by a successful apply.
+
+    The panel's freshness check prefers a content hash when this stamp exists:
+    "change a value back and apply" writes nothing to models-config.ini (same
+    bytes), so an mtime-only comparison would keep reporting a missing rebuild
+    forever. Lives in backup/ (not part of the shipped launcher).
+    """
+    try:
+        payload = {
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "overridesSha256": hashlib.sha256(OVERRIDES_PATH.read_bytes()).hexdigest(),
+            "iniPath": str(ini_path),
+        }
+        stamp = BACKUP / ".last-apply.json"
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        tmp = stamp.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        os.replace(str(tmp), str(stamp))
+    except OSError:
+        pass
 
 
 def measured_points(entry):
@@ -3630,6 +3728,26 @@ def load_registry():
         return json.load(f)
 
 
+def require_launchers(reg):
+    """Refuse a registry that has no launcher definitions, in words.
+
+    A fresh deployment writes `{"chat_dir": ...}` and nothing else, and every
+    report helper below indexes `reg["launchers"]` - which used to surface as a
+    raw KeyError traceback from three frames down. This is a cold start, not a
+    bug, so it gets a cold-start recipe.
+    """
+    launchers = reg.get("launchers")
+    if isinstance(launchers, dict) and launchers:
+        return
+    raise SystemExit(
+        "[X] {} defines no launchers yet - this is a cold start.\n"
+        "    Copy at least one launcher script into {}, then run\n"
+        "      update_launchers.py --extract\n"
+        "    Templates ship with the skill under references/assets/\n"
+        "    (start-CPU-Toolcall-Launcher.bat works without a GPU).\n"
+        "    Nothing was written.".format(REGISTRY.name, BASE))
+
+
 def save_registry(reg):
     if REGISTRY.exists():
         backup_file(REGISTRY)
@@ -3804,9 +3922,24 @@ def main():
             "launchers": {},
         }
         for name in SPECS:
+            script = SPECS[name][0]
+            if not (BASE / script).is_file():
+                # A fresh deployment ships only the templates the user copied
+                # in; refusing the whole extract because one of three is absent
+                # is what made the documented cold start unusable.
+                log("[!] {} missing - skipped "
+                    "(copy it into {} to include it)".format(script, BASE))
+                continue
             reg["launchers"][name] = extract_launcher(name)
             log("[OK] extracted {}  ({})".format(
-                SPECS[name][0], len(reg["launchers"][name]["entries"])))
+                script, len(reg["launchers"][name]["entries"])))
+        if not reg["launchers"]:
+            raise SystemExit(
+                "[X] no launcher scripts in {} - nothing to extract.\n"
+                "    Copy at least one of {} there (templates ship under\n"
+                "    references/assets/) and re-run --extract. Nothing was "
+                "written.".format(
+                    BASE, ", ".join(s for s, _e in SPECS.values())))
         save_registry(reg)
         log("[OK] registry written: {}".format(REGISTRY))
         return
@@ -3820,6 +3953,7 @@ def main():
                               load_overrides() or {})
 
     reg = load_registry()
+    require_launchers(reg)
     profiles = load_profiles()
     overrides = load_overrides()
     set_blacklist(load_blacklist())
@@ -4070,9 +4204,34 @@ def main():
                     m = VAR_CHAT_RE.match(vln)
                     if m:
                         taken_names.add(m.group(1))
+    family_map = reg.get("family") or {}
+
+    def launcher_for(rel):
+        """Which existing launcher takes a newly discovered model.
+
+        A deployment that extracted only some of the templates (the shipped
+        asset set contains the CPU launcher only) has no entry for every
+        family, and indexing `plan` with a launcher that does not exist used to
+        end in a KeyError named after the missing family. Fall back to the
+        registry default, then the single launcher, then the first by name -
+        and say so, because the model lands somewhere unexpected.
+        """
+        want = family_map.get(family_of(rel), family_map.get("default"))
+        if want in plan:
+            return want
+        fallback = family_map.get("default")
+        if fallback in plan:
+            chosen = fallback
+        elif len(plan) == 1:
+            chosen = next(iter(plan))
+        else:
+            chosen = sorted(plan)[0]
+        log("[!] {}: no '{}' launcher in this registry - adding it to '{}'"
+            .format(rel, want or "default", chosen))
+        return chosen
+
     for rel in new_dirs:
-        fam = family_of(rel)
-        launcher = reg["family"].get(fam, reg["family"]["default"])
+        launcher = launcher_for(rel)
         groups, entries = make_auto(
             launcher, rel, dirs[rel], mtp_files, taken_names, profiles,
             chat=chat, overrides=overrides)
@@ -4090,7 +4249,7 @@ def main():
     ini_new, ini_preserved = gen_ini_v2(dirs, mtp_files, chat,
                                         overrides=overrides,
                                         existing=ini_existing)
-    if ini_old is not None and ini_old != ini_new:
+    if ini_old != ini_new:
         changed = True
 
     # ---------------- ini diff mode (read-only, ends here)
@@ -4223,6 +4382,7 @@ def main():
         save_overrides(overrides)
         log("[OK] updated {} ({} model entries)".format(
             OVERRIDES_PATH.name, len(overrides.get("models") or {})))
+    write_apply_stamp(ini_path)
     log("")
     log("Done. Registry: {} (next run re-reads it).".format(REGISTRY.name))
 

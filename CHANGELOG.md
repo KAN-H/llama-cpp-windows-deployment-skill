@@ -2,6 +2,63 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.17.4] - 2026-12-14
+
+> 主题：**DSH 插件套件 + 独立 Web UI 文档落地**。全部改动在公开仓库 `feat/dsh-plugin-suite` 分支上；
+> 本机私人部署与已部署技能副本未被触碰。
+
+### Added
+- **`plugin/` 工作区文档（中英双语）**：`README` / `DEVELOPING` / `MIGRATION` 的 `.md` 与 `.zh.md`
+  成对文件；`packages/llamacpp/PRIVACY.md` 重写为与实现一致（作业库、`metrics.jsonl`、`smoke.json`、
+  `install-record.json`、`router.json`、下载/构建/探测网络行为、凭据与删除方式），`local-llm-shim/PRIVACY.md` 增加中文摘要。
+- **独立技能 / DSH 插件 / 独立 Web UI 三条使用路径**写入 README 与 SKILL 维护 SOP。
+
+### Changed
+- **SKILL.md llama.cpp 版本区间**：`b10056 – b12977` → `b10056 – b13267`（实测 v1.1.1-dev / build 13220–13267）。
+- **SKILL.md §10 维护 SOP**：新增插件随包载荷同步（`plugin/packages/llamacpp/skill/` + `check-workspace`）、
+  测试/打包验证与双语文档更新步骤。
+
+### Fixed
+- **应用更新后参数新鲜度误报**：`update_launchers.py` 补上 `write_apply_stamp()`（写 `launcher/backup/.last-apply.json`，
+  记录本次成功的 apply 处理过的 `preset-overrides.json` sha256）。公开载荷此前缺这一步，面板只能退回 mtime 口径，
+  刚应用完就可能提示「参数还没生效：ini 未重建」（干净 VM 实拍复现）；正常应用后现在按内容口径判定为已生效。
+- 删除 `PRIVACY.md` 中已过时的“作业库与指标仅为原型、安装器未实现、独立启动不恢复作业”等描述。
+- **面板视图切换刷新数据**：向导完成后首次进入「模型 / 服务 / 文档 / 日志」不再显示应用启动时的旧错误或空数据
+  —— 进入 `models`/`params` 重新拉取 `params-json`，`services` 刷新 Router 模型/端口归属/启动菜单，
+  `logs`/`docs` 刷新日志与 inventory，`overview` 刷新状态与 Router 模型；由干净 VM 实测发现并复验。
+
+## [v3.17.3] - 2026-12-13
+
+> 主题：**冷启动可用性 + 参数写入的并发安全**。全部改动在公开仓库
+> `feat/dsh-plugin-suite` 分支上，配套 DSH 插件与独立 Web UI；现用私人部署未被触碰。
+
+### Fixed — 会让新用户卡住的
+- **冷启动不再抛 traceback**：注册表里还没有 `launchers` 时，
+  `KeyError: 'launchers'` 换成"这是冷启动 + 引导三步"的提示，退出码 1。
+- **`--extract` 不再整体中止**：以前缺 `start-Gemma4-Launcher.bat` / `start-Qwen-Launcher.bat`
+  任一个就退出，而随包资产只有 CPU 模板 —— 也就是说文档里的冷启动路径**根本走不通**。
+  现在缺哪个跳过哪个并提示，一个都没有才报错。
+- **新模型的 family 找不到启动器不再 `KeyError`**：回落到注册表 `default`
+  （再退到唯一的启动器），并在日志里写明落到了哪个。
+- **`models-config.ini` 缺失不再假成功**：打印"将创建"后曾返回 exit 0「无需更新」，
+  INI 永远不重建；现在会真的重建。
+
+### Fixed — 参数写入
+- **失败回滚不再覆盖并发修改**：重建失败后的自动回滚以前直接拷贝备份，
+  会抹掉失败期间另一笔**已成功**的参数写入。新增
+  `--param-restore <BACKUP> --expected-sha <写后> --backup-sha <备份> --json --yes`，
+  在同一跨进程锁内双哈希校验，冲突即 `file_changed` / `backup_changed` 并拒绝覆盖，
+  同时留一份取证备份。
+- 备份文件名加同秒序号，避免同一秒内两次写入互相覆盖。
+
+### Docs
+- `scripts/launcher_gen/README.md`：新增「`llama-hub.py` 的参数接口」与「冷启动」两节，
+  写明锁、双哈希与回滚语义。
+
+### Verified
+- 主包 114/114、shim 6/6、suite 1/1 通过；清洁室冒烟 25/25
+  （从 `npm pack` 产物起，冷启动 → `--extract` → 生成 ini → 独立服务鉴权 → 参数写入重建）。
+
 ## [v3.17.2] - 2026-12-05
 
 > 主题：**复核纠错 + 便携生成器补齐新架构接入**。v3.17.0/3.17.1 有四处结论经原始日志与
