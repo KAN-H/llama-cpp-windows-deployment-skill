@@ -19,6 +19,9 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
   测试/打包验证与双语文档更新步骤。
 
 ### Fixed
+- **应用更新后参数新鲜度误报**：`update_launchers.py` 补上 `write_apply_stamp()`（写 `launcher/backup/.last-apply.json`，
+  记录本次成功的 apply 处理过的 `preset-overrides.json` sha256）。公开载荷此前缺这一步，面板只能退回 mtime 口径，
+  刚应用完就可能提示「参数还没生效：ini 未重建」（干净 VM 实拍复现）；正常应用后现在按内容口径判定为已生效。
 - 删除 `PRIVACY.md` 中已过时的“作业库与指标仅为原型、安装器未实现、独立启动不恢复作业”等描述。
 - **面板视图切换刷新数据**：向导完成后首次进入「模型 / 服务 / 文档 / 日志」不再显示应用启动时的旧错误或空数据
   —— 进入 `models`/`params` 重新拉取 `params-json`，`services` 刷新 Router 模型/端口归属/启动菜单，

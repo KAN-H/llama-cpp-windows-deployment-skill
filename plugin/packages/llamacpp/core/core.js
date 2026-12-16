@@ -283,7 +283,7 @@ export function createCore(options = {}) {
     };
   }
 
-  async function runWriteAction(action) {
+  async function runWriteAction(action, options = {}) {
     const spec = WRITE_ACTIONS[action];
     if (!spec) throw new Error(`unsupported write action: ${action}`);
     if (!cfg.allowLauncherWrites) {
@@ -292,11 +292,12 @@ export function createCore(options = {}) {
         error: 'allowLauncherWrites=false: refusing to write the launcher repo',
       };
     }
+    const args = Array.isArray(options.args) ? options.args : spec.args;
     const result = await deps.runHubCommand({
       root: root(),
       entryScript: cfg.entryScript,
       pythonPath: cfg.pythonPath,
-      args: spec.args,
+      args,
       timeoutMs: Math.max(cfg.timeoutMs, 120000),
       maxOutputChars: cfg.maxOutputChars,
     });
@@ -389,7 +390,15 @@ export function createCore(options = {}) {
         }
         return { ok: true, result };
       }
-      if (WRITE_ACTIONS[action]) return { ok: true, result: await runWriteAction(action) };
+      if (WRITE_ACTIONS[action]) {
+        // `apply` normally refuses to write when update_launchers found new
+        // models (exit 2). The panel can ask for the confirmation-gated run:
+        // { action: 'apply', acceptNew: true } adds --accept-new.
+        const override = action === 'apply' && payload.acceptNew === true
+          ? { args: [...WRITE_ACTIONS.apply.args, '--accept-new'] }
+          : undefined;
+        return { ok: true, result: await runWriteAction(action, override) };
+      }
       if (action.startsWith('launch:')) return { ok: true, result: runLaunch(action.slice('launch:'.length)) };
       if (action.startsWith('open:')) return { ok: true, result: runOpen(action.slice('open:'.length)) };
       return { ok: false, action, code: 'action_unknown', error: `unsupported action: ${action}` };
@@ -534,6 +543,23 @@ export function createCore(options = {}) {
     const fromEnv = process.env[cfg.routerApiKeyEnv];
     if (typeof fromEnv === 'string' && fromEnv !== '') return { value: fromEnv, source: 'env' };
     return { value: undefined, source: 'none' };
+  }
+
+  /**
+   * The inference smoke never sends the router API key to an arbitrary URL:
+   * a caller-supplied routerBase is accepted only when it is a loopback http
+   * address without credentials.
+   */
+  function smokeRouterBase(raw) {
+    const fallback = cfg.routerBase;
+    if (typeof raw !== 'string' || !raw.trim()) return fallback;
+    const text = raw.trim().replace(/\/+$/, '');
+    let url;
+    try { url = new URL(text); } catch { return null; }
+    if (url.protocol !== 'http:' || url.username || url.password) return null;
+    const host = url.hostname.toLowerCase();
+    if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1' && host !== '[::1]') return null;
+    return text;
   }
 
   async function routerModels() {
@@ -993,7 +1019,8 @@ export function createCore(options = {}) {
     if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
       return { ok: false, code: 'bad_request', error: 'Router 只允许绑定回环地址（127.0.0.1 / localhost / ::1）' };
     }
-    const baseUrl = `http://${host === 'localhost' ? '127.0.0.1' : host}:${port}`;
+    const hostForUrl = host === 'localhost' ? '127.0.0.1' : (host.includes(':') ? `[${host}]` : host);
+    const baseUrl = `http://${hostForUrl}:${port}`;
     // A healthy router already on the port is reused instead of failing with port_busy.
     const health = await deps.httpGetJson(`${baseUrl}/health`, { timeoutMs: 1500 });
     if (health.ok && (health.json?.status === undefined || health.json?.status === 'ok')) {
@@ -1125,9 +1152,13 @@ export function createCore(options = {}) {
   const runSmokeTest = (input) => safe(async () => {
     if (!cfg.allowLaunch) return { ok: false, code: 'launch_disabled', error: 'allowLaunch=false: refusing to run the inference smoke test' };
     const payload = input && typeof input === 'object' ? input : {};
-    const base = typeof payload.routerBase === 'string' && payload.routerBase.trim()
-      ? payload.routerBase.trim().replace(/\/+$/, '')
-      : cfg.routerBase;
+    const base = smokeRouterBase(payload.routerBase);
+    if (!base) {
+      return {
+        ok: false, code: 'bad_request',
+        error: 'routerBase 只允许回环 http 地址（127.0.0.1 / localhost / ::1）',
+      };
+    }
     const key = await resolveRouterKey();
     const result = await deps.runInferenceSmoke({
       routerBase: base,
@@ -1144,7 +1175,7 @@ export function createCore(options = {}) {
         elapsedMs: result.elapsedMs ?? null,
         at: new Date().toISOString(),
       });
-      const recorded = await recordSmokeMetrics(result, payload);
+      const recorded = await recordSmokeMetrics(result, { ...payload, routerBase: base });
       const metrics = recorded.ok
         ? {
           recorded: true,

@@ -18,7 +18,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { spawnCapture } from '../procs.js';
 import { detectEnvironment } from './detect.js';
 import { fetchReleases, mirrorUrl, pickLatestBuildRelease, selectReleaseAssets, buildNumberOf } from './release.js';
@@ -82,22 +83,26 @@ export async function downloadToFile(url, dest, options = {}) {
   }
   const headerTotal = Number(response.headers?.get?.('content-length')) || 0;
   const total = Number.isFinite(headerTotal) && headerTotal > 0 ? headerTotal : 0;
-  const out = fs.createWriteStream(dest);
   let received = 0;
+  const progress = new Transform({
+    transform(chunk, _encoding, callback) {
+      if (signal?.aborted) {
+        callback(abortError());
+        return;
+      }
+      received += chunk.length;
+      if (typeof onProgress === 'function') {
+        try { onProgress(received, total); } catch { /* progress must not break the download */ }
+      }
+      callback(null, chunk);
+    },
+  });
+  const out = fs.createWriteStream(dest);
   try {
-    for await (const chunk of Readable.fromWeb(response.body)) {
-      if (signal?.aborted) throw abortError();
-      const buffer = Buffer.from(chunk);
-      received += buffer.length;
-      if (!out.write(buffer)) await new Promise((resolve) => out.once('drain', resolve));
-      if (typeof onProgress === 'function') onProgress(received, total);
-    }
-    await new Promise((resolve, reject) => {
-      out.end(() => resolve());
-      out.once('error', reject);
-    });
+    // pipeline owns stream error propagation: a write failure (EACCES/ENOSPC/EISDIR)
+    // rejects here instead of crashing the process through an unhandled 'error' event.
+    await pipeline(Readable.fromWeb(response.body), progress, out);
   } catch (error) {
-    out.destroy();
     try { fs.rmSync(dest, { force: true }); } catch { /* best effort */ }
     if (signal?.aborted || error?.name === 'AbortError') throw abortError();
     if (error?.code) throw error;

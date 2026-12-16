@@ -338,6 +338,29 @@ def save_overrides(ovr, expected_sha=None):
         return backup
 
 
+def write_apply_stamp(ini_path):
+    """Record that this overrides version was processed by a successful apply.
+
+    The panel's freshness check prefers a content hash when this stamp exists:
+    "change a value back and apply" writes nothing to models-config.ini (same
+    bytes), so an mtime-only comparison would keep reporting a missing rebuild
+    forever. Lives in backup/ (not part of the shipped launcher).
+    """
+    try:
+        payload = {
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "overridesSha256": hashlib.sha256(OVERRIDES_PATH.read_bytes()).hexdigest(),
+            "iniPath": str(ini_path),
+        }
+        stamp = BACKUP / ".last-apply.json"
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        tmp = stamp.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        os.replace(str(tmp), str(stamp))
+    except OSError:
+        pass
+
+
 def measured_points(entry):
     """Measurement points for a tuning block, plus the origin of the numbers.
 
@@ -4359,6 +4382,7 @@ def main():
         save_overrides(overrides)
         log("[OK] updated {} ({} model entries)".format(
             OVERRIDES_PATH.name, len(overrides.get("models") or {})))
+    write_apply_stamp(ini_path)
     log("")
     log("Done. Registry: {} (next run re-reads it).".format(REGISTRY.name))
 

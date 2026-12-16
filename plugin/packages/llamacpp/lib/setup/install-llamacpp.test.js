@@ -320,6 +320,29 @@ test('downloadToFile streams bytes, reports progress and deletes partial files o
   }
 });
 
+test('downloadToFile rejects a write failure instead of crashing the process', async () => {
+    const root = tempDir();
+    try {
+      const blocked = path.join(root, 'dest-is-a-directory');
+      fs.mkdirSync(blocked);
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('x'));
+          controller.close();
+        },
+      });
+      await assert.rejects(
+        downloadToFile('https://example.test/a.zip', blocked, {
+          fetchImpl: async () => new Response(body, { status: 200 }),
+        }),
+        (error) => Boolean(error.code),
+      );
+      assert.equal(fs.statSync(blocked).isDirectory(), true, 'the existing directory is left alone');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test('extractArchive reports tar failures as extract_failed', async () => {
   const root = tempDir();
   try {

@@ -871,7 +871,8 @@ window.__ModuleLoader__.load({
     /** 二阶确认按钮：第一次点只"上膛"，3 秒内再点才真的执行（防误触，不是安全边界）。 */
     function GuardBtn(props) {
       var app = props.app;
-      var armed = app.isArmed(props.action);
+      var confirmKey = props.confirmKey || props.action;
+      var armed = app.isArmed(confirmKey);
       var disabled = Boolean(props.disabled) || Boolean(app.running);
       return h(Btn, {
         label: armed ? (props.confirmLabel || t('k020')) : props.label,
@@ -883,9 +884,9 @@ window.__ModuleLoader__.load({
         onClick: function () {
           if (armed) {
             app.clearConfirm();
-            app.runAction(props.action, props.label || props.action);
+            app.runAction(props.action, props.label || props.action, props.payload);
           } else {
-            app.armConfirm(props.action);
+            app.armConfirm(confirmKey);
           }
         },
       });
@@ -2211,7 +2212,8 @@ window.__ModuleLoader__.load({
           h(Card, { title: t('k373'), tip: t('k374') },
             h('div', { style: S.rowSpace },
               h(Btn, { label: t('k375'), icon: 'refresh', disabled: run && run.running, onClick: function () { app.runAction('check', t('k166')); } }),
-              h(GuardBtn, { app: app, action: 'apply', label: t('k376'), confirmLabel: t('k136'), tone: 'danger', disabled: !caps.allowLauncherWrites, title: caps.allowLauncherWrites ? '' : t('k169') })),
+              h(GuardBtn, { app: app, action: 'apply', label: t('k376'), confirmLabel: t('k136'), tone: 'danger', disabled: !caps.allowLauncherWrites, title: caps.allowLauncherWrites ? '' : t('k169') }),
+              h(GuardBtn, { app: app, action: 'apply', confirmKey: 'apply-accept', payload: { acceptNew: true }, label: t('k680'), confirmLabel: t('k136'), tone: 'danger', disabled: !caps.allowLauncherWrites, title: caps.allowLauncherWrites ? t('k681') : t('k169') })),
             h('div', { style: S.cardNote }, t('k377'))),
           h(Card, { title: t('k378'), tip: t('k379') },
             h('div', { style: S.rowSpace },
@@ -3410,10 +3412,14 @@ window.__ModuleLoader__.load({
         setConfirm(null);
       }
 
-      function runAction(action, label) {
+      function runAction(action, label, extra) {
         var name = label || action;
+        var requestBody = { action: action };
+        if (extra && typeof extra === 'object') {
+          Object.keys(extra).forEach(function (key) { requestBody[key] = extra[key]; });
+        }
         setRun({ action: action, label: name, running: true, startedAt: Date.now(), result: null, error: null });
-        apiPost('/api/dsh-llamacpp/run', { action: action })
+        apiPost('/api/dsh-llamacpp/run', requestBody)
           .then(function (env) {
             var body = env.body || {};
             if (body.ok !== true) {

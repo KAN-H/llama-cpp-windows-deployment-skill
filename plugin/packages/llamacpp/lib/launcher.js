@@ -324,7 +324,7 @@ export function describeExit(kind, result) {
     return 'exit 2：发现需要确认的新模型（还没写任何文件；确认后点「应用更新」）';
   }
   if (kind === 'apply' && result.exitCode === 2) {
-    return 'exit 2：扫描到还没登记的新模型，写前被拦下，什么都没写（先点「更新预览」按提示确认后再应用）';
+    return 'exit 2：扫描到还没登记的新模型，写前被拦下，什么都没写（看完「更新预览」的候选参数后点「接受新模型并应用（--accept-new）」，或向导第 3 步）';
   }
   return `exit ${result.exitCode}：命令报错（看正文 / [stderr] 段）`;
 }

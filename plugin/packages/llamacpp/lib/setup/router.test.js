@@ -59,6 +59,26 @@ test('startManagedRouter spawns llama-server with the generated ini and records 
   }
 });
 
+test('startManagedRouter brackets an IPv6 host in the health URL', async () => {
+  const f = fixture();
+  try {
+    let health;
+    const result = await startManagedRouter({ launcherRoot: f.launcherRoot, port: 8082, host: '::1' }, {
+      spawnImpl: () => ({ pid: 4243, unref() {} }),
+      probePort: async () => ({ listening: false }),
+      waitHealth: async (options) => {
+        health = options;
+        return { ok: true, status: 200 };
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.baseUrl, 'http://[::1]:8082');
+    assert.equal(health.baseUrl, 'http://[::1]:8082');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('a missing binary, missing ini or busy port each fail with a specific hint', async () => {
   const f = fixture();
   try {

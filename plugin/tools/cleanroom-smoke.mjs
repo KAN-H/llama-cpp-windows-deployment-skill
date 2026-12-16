@@ -304,6 +304,10 @@ try {
     updateDone.state === 'succeeded', updateDone.error?.message || updateDone.state);
   const jobLog = await (await get(`/api/dsh-llamacpp/jobs/${encodeURIComponent(updateBody.job.id)}/log?tail=30`, authed)).json();
   must('the job log is persisted and readable', jobLog.ok === true && jobLog.lines.length > 0, `${jobLog.lines?.length} lines`);
+  let applyStamp = null;
+  try { applyStamp = JSON.parse(fs.readFileSync(path.join(launcherRoot, 'launcher', 'backup', '.last-apply.json'), 'utf8')); } catch { /* missing */ }
+  must('apply-update writes the content freshness stamp the panel reads',
+    Boolean(applyStamp && applyStamp.overridesSha256 && applyStamp.iniPath), JSON.stringify(applyStamp).slice(0, 120));
 
   const unknownJob = await get('/api/dsh-llamacpp/jobs/no-such-job', authed);
   must('an unknown job id is 404', unknownJob.status === 404, `HTTP ${unknownJob.status}`);

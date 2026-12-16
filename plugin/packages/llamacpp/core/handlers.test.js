@@ -748,6 +748,22 @@ test('start-router needs allowLaunch, reuses a healthy router and refuses non-lo
   assert.equal(reused.ok, true);
   assert.equal(reused.reused, true);
   assert.equal(reused.alreadyRunning, true);
+
+  const healthUrls = [];
+  const v6Core = createCore({
+    config: { launcherRoot: root, userDataDir: dataDir, allowLaunch: true },
+    services: {
+      ...services,
+      httpGetJson: async (url) => {
+        healthUrls.push(url);
+        return { ok: true, status: 200, json: { status: 'ok' } };
+      },
+    },
+  });
+  const v6 = await v6Core.handlers.startRouter({ host: '::1' });
+  assert.equal(v6.ok, true);
+  assert.equal(v6.baseUrl, 'http://[::1]:8082');
+  assert.equal(healthUrls[0], 'http://[::1]:8082/health');
 });
 
 test('smoke needs allowLaunch, passes the API key through and records success', async (t) => {
@@ -784,6 +800,16 @@ test('smoke needs allowLaunch, passes the API key through and records success', 
   assert.equal(record.model, 'Q1 Qwen2.5-5B-32K');
   assert.equal(JSON.stringify(result).includes('fixture-key'), false);
 
+  const remoteBase = await on.handlers.runSmokeTest({ routerBase: 'http://evil.example:8082' });
+  assert.equal(remoteBase.ok, false);
+  assert.equal(remoteBase.code, 'bad_request');
+  assert.equal(seen.length, 1, 'a non-loopback routerBase never reaches runInferenceSmoke');
+  const withUserinfo = await on.handlers.runSmokeTest({ routerBase: 'http://user:pass@127.0.0.1:8082' });
+  assert.equal(withUserinfo.code, 'bad_request');
+  const loopback = await on.handlers.runSmokeTest({ routerBase: 'http://127.0.0.1:18082/' });
+  assert.equal(loopback.ok, true);
+  assert.equal(seen[1].routerBase, 'http://127.0.0.1:18082');
+
   const failingDataDir = path.join(root, 'data-failing');
   const failing = createCore({
     config: { launcherRoot: root, userDataDir: failingDataDir, allowLaunch: true },
@@ -792,4 +818,25 @@ test('smoke needs allowLaunch, passes the API key through and records success', 
   const failed = await failing.handlers.runSmokeTest({});
   assert.equal(failed.ok, false);
   assert.equal(fs.existsSync(path.join(failingDataDir, 'smoke.json')), false, 'a failed smoke writes no record');
+});
+
+test('apply accepts the confirmation-gated --accept-new only when the caller asks for it', async (t) => {
+  const { root, dataDir } = tempWorkspace(t);
+  const calls = [];
+  const services = {
+    runHubCommand: async (options) => {
+      calls.push(options);
+      return { ok: true, exitCode: 0, timedOut: false, elapsedMs: 3, truncated: false, charCount: 5, text: 'done\n' };
+    },
+  };
+  const core = createCore({
+    config: { launcherRoot: root, userDataDir: dataDir, allowLauncherWrites: true, entryScript: 'launcher/llama_hub.py' },
+    services,
+  });
+  const plain = await core.handlers.runAction({ action: 'apply' });
+  assert.equal(plain.ok, true);
+  assert.deepEqual(calls[0].args, ['--fix-moe', '--yes']);
+  const accepted = await core.handlers.runAction({ action: 'apply', acceptNew: true });
+  assert.equal(accepted.ok, true);
+  assert.deepEqual(calls[1].args, ['--fix-moe', '--yes', '--accept-new']);
 });

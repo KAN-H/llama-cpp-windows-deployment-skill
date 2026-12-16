@@ -112,7 +112,8 @@ export async function startManagedRouter(options, deps = {}) {
   child.unref?.();
   const pid = child.pid ?? null;
 
-  const baseUrl = `http://${host}:${portNumber}`;
+  const hostForUrl = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  const baseUrl = `http://${hostForUrl}:${portNumber}`;
   const health = await waitHealth({ baseUrl, timeoutMs, signal });
   if (!health.ok) {
     if (pid) { try { killTree(pid); } catch { /* gone */ } }

@@ -107,8 +107,12 @@ export function readLaunchMenus(cfg) {
   };
 }
 
-/** 生成"把选择喂给脚本菜单"的 .cmd 包装（纯函数，便于测试）。 */
-export function buildLaunchWrapper({ root, bat, choice, answers, exitChoice }) {
+/**
+ * 生成"把选择喂给脚本菜单"的 .cmd 包装（纯函数，便于测试）。
+ * 根目录与目标 .bat 走环境变量（DSH_LLAMACPP_ROOT / DSH_LLAMACPP_BAT）：包装文件按 ASCII
+ * 落盘，直接内嵌非 ASCII 路径会被替换成 '?'，中文用户目录下就 cd 失败。
+ */
+export function buildLaunchWrapper({ choice, answers, exitChoice }) {
   const feed = [String(choice)];
   for (const answer of answers || []) feed.push(answer === '' ? '' : String(answer));
   // 服务器退出后脚本会 `pause & goto menu`：补一个空行给 pause，再补退出项让菜单正常退出，
@@ -118,8 +122,8 @@ export function buildLaunchWrapper({ root, bat, choice, answers, exitChoice }) {
   const lines = [
     '@echo off',
     'setlocal',
-    `cd /d "${root}"`,
-    `( ${feed.map((item) => (item === '' ? 'echo.' : `echo ${item}`)).join(' & ')} )|call "${bat}"`,
+    'cd /d "%DSH_LLAMACPP_ROOT%"',
+    `( ${feed.map((item) => (item === '' ? 'echo.' : `echo ${item}`)).join(' & ')} )|call "%DSH_LLAMACPP_BAT%"`,
     'echo.',
     'echo [dsh-llamacpp] model process exited - you can close this window.',
     'pause',
@@ -128,7 +132,6 @@ export function buildLaunchWrapper({ root, bat, choice, answers, exitChoice }) {
   return {
     content: lines.join('\r\n'),
     feed,
-    bat,
   };
 }
 
@@ -151,8 +154,6 @@ export function launchWithChoice({ root, target, choice, label, exitChoice, answ
   if (!fs.existsSync(batPath)) return { ok: false, code: 'bat_missing', error: `启动脚本不存在：${batPath}` };
 
   const wrapper = buildLaunchWrapper({
-    root,
-    bat: batPath,
     choice: n,
     answers: answers || [],
     exitChoice: Number.isFinite(Number(exitChoice)) ? Number(exitChoice) : n + 1,
@@ -174,7 +175,7 @@ export function launchWithChoice({ root, target, choice, label, exitChoice, answ
       detached: true,
       stdio: 'ignore',
       windowsHide: false,
-      env: childEnv(),
+      env: childEnv({ DSH_LLAMACPP_ROOT: root, DSH_LLAMACPP_BAT: batPath }),
     });
     child.unref();
     return {

@@ -375,7 +375,7 @@
   "k374": "Preview first (--check, no writes) → then apply (--fix-moe --yes, writes the launcher repo with backup).",
   "k375": "Preview diff (--check)",
   "k376": "Apply update (--fix-moe --yes)",
-  "k377": "--check returning exit 2 means new models were found (nothing written yet): applying then adds --accept-new. Check the candidate parameters in the preview above before accepting.",
+  "k377": "exit 2 from --check means new models were found (nothing written yet): confirm with \"Accept new models and apply (--accept-new)\" — the same as wizard step 3. Check the candidate parameters in the preview above before accepting.",
   "k378": "Interactive / long tasks (use the real window)",
   "k379": "These use VRAM for several minutes and the launcher reads set /p input: the plugin does not proxy stdin and opens the real window instead.",
   "k380": "Open llama-hub menu window",
@@ -675,5 +675,7 @@
   "k676": "Language",
   "k677": "Follow system",
   "k678": "Chinese",
-  "k679": "English"
+  "k679": "English",
+  "k680": "Accept new models and apply (--accept-new)",
+  "k681": "When new models were found: accept and write (same as wizard step 3)"
 }
