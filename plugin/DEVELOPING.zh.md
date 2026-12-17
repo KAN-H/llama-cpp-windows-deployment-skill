@@ -140,7 +140,7 @@ node tools/pack-release.mjs --out <dir>
 
 1. `node tools/pack-release.mjs --out <tmp>/release`
 2. 用隔离的 `DSH_HOME` 与空的 `USERPROFILE`（或空 cwd），避免本机私人技能掩护了内置 provider 的证明。
-3. `dsh plugin --profile web add file:<tmp>/release/kan-h-dsh-llamacpp-0.1.0.tgz`
+3. `dsh plugin --profile web add file:<tmp>/release/kan-h-dsh-llamacpp-0.1.1.tgz`
    （测 shim 时再装 shim tarball；不要占用本机私有实例已在监听的端口）。
 4. `dsh --profile web --dump-config` 能看到两行配置。
 5. `dsh --profile web --no-open --port <空闲端口>`：面板菜单有“本地模型”；
@@ -153,7 +153,7 @@ node tools/pack-release.mjs --out <dir>
 3. `node tools/check-workspace.mjs && pnpm -r test && node tools/cleanroom-smoke.mjs`
 4. `node tools/pack-release.mjs --out <dir>`；把 `release-manifest.json` 与 tarball 一起留存（sha256 与条目清单）。
 5. 先发布 `@kan-h/dsh-llamacpp`、`@kan-h/dsh-local-llm-shim`，再发布 `@kan-h/dsh-llamacpp-suite`。
-   两个叶子包未上 npm 前，套件 tarball 无法离线安装（pnpm 会去 registry 找 `0.1.0`）——
+   两个叶子包未上 npm 前，套件 tarball 无法离线安装（pnpm 会去 registry 找对应版本的子包）——
    此时直接安装两个叶子 tarball。
 
 ## 已知边界
@@ -161,5 +161,5 @@ node tools/pack-release.mjs --out <dir>
 - 启动器自身的输出（CLI stdout、启动器日志、文档正文、模型备注、注册表菜单标签、Router 级参数 help）
   保持启动器的语言；插件的界面文案与插件产生的消息是中英双语的（见 UI / i18n）。
 - `lib/`、`core/` 下的 `*.test.js` 因 `files` 白名单列了整目录而会被打进 tarball。
-- 三个插件包已发布到 npm（`@kan-h/*@0.1.0`，2026-12-16）；技能本身仍通过 Git 检出分发，
+- 三个插件包已发布到 npm（`@kan-h/*@0.1.1`，2026-12-17；初始 `0.1.0` 于 2026-12-16）；技能本身仍通过 Git 检出分发，
   并随 `@kan-h/dsh-llamacpp` 的 `skill/` 一起打包。

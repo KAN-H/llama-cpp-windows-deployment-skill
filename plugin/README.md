@@ -67,16 +67,15 @@ Install into a DSH profile (use an isolated `DSH_HOME` if you want a sandbox):
 dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
 ```
 
-> **npm note:** `0.1.0` (published 2026-12-16) predates the 2026-12-17 complete English UI
-> (server-side messages) and the README refresh. Until the next npm release ships them, use
-> the source checkout / tarball install below to get those changes.
+> **npm:** `0.1.1` (2026-12-17) is the current release and includes the complete English UI
+> (server-side messages) and this README refresh; `0.1.0` (2026-12-16) was the initial release.
 
 From a source checkout (or to install the tarballs instead of the registry):
 
 ```sh
 node tools/pack-release.mjs --out dist/release
-dsh plugin --profile web add file:<abs-path>/kan-h-dsh-llamacpp-0.1.0.tgz
-dsh plugin --profile web add file:<abs-path>/kan-h-dsh-local-llm-shim-0.1.0.tgz
+dsh plugin --profile web add file:<abs-path>/kan-h-dsh-llamacpp-0.1.1.tgz
+dsh plugin --profile web add file:<abs-path>/kan-h-dsh-local-llm-shim-0.1.1.tgz
 ```
 
 `dsh plugin --profile <name> add ...` initializes the profile when needed,
@@ -177,7 +176,9 @@ Job outputs, records and logs live under `<userDataDir>` (default
   apply; IPv6 `::1` hosts are bracketed in health URLs; the menu-launch wrapper stays pure ASCII and passes paths
   through environment variables (non-ASCII deployment paths work).
 - **DSH 0.3.0-rc.3 acceptance on a clean Windows 11 VM** (Node `^24.22.3 || >=26.13.1`, `pnpm` on `PATH`).
-- **Published on npm (0.1.0):** `@kan-h/dsh-llamacpp`, `@kan-h/dsh-local-llm-shim`, `@kan-h/dsh-llamacpp-suite`.
+- **Published on npm (0.1.1, 2026-12-17):** `@kan-h/dsh-llamacpp`, `@kan-h/dsh-local-llm-shim`,
+  `@kan-h/dsh-llamacpp-suite` — the first npm release that includes the complete English UI (server
+  messages) and README refresh; `0.1.0` (2026-12-16) was the initial release.
 - **Screenshots and GIFs** in this README come from the clean-VM acceptance recording (`media/screenshots/`).
 
 ## Management surface
