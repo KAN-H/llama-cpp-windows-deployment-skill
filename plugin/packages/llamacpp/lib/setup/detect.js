@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnCapture } from '../procs.js';
 import { tcpProbe } from '../probe.js';
+import { L } from '../msg.js';
 
 export const VC_RUNTIME_DLLS = ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll'];
 
@@ -170,34 +171,34 @@ export async function detectEnvironment(options = {}) {
   const portState = await checkPorts(ports, probePort ? { probePort } : {});
   const gpu = nvidia.gpu;
   const recommendation = gpu
-    ? { variant: 'cuda', reason: `${gpu.name}（CUDA 驱动 ${gpu.driver || '未知'}）` }
-    : { variant: 'cpu', reason: '未检测到 NVIDIA GPU（nvidia-smi 不可用），使用 CPU 构建' };
+    ? { variant: 'cuda', reason: L("{0}（CUDA 驱动 {1}）", [gpu.name, gpu.driver || L("未知")]) }
+    : { variant: 'cpu', reason: L("未检测到 NVIDIA GPU（nvidia-smi 不可用），使用 CPU 构建") };
 
   const warnings = [];
   if (vcRuntime.applicable && !vcRuntime.present) {
     warnings.push({
       code: 'vc_runtime_missing',
-      message: `缺少 MSVC 运行库（${vcRuntime.missing.join(', ')}）：llama-server.exe 会以 0xC0000135 退出`,
-      hint: '安装官方 VC++ Redistributable x64：https://aka.ms/vs/17/release/vc_redist.x64.exe（静默参数 /install /quiet /norestart）',
+      message: L("缺少 MSVC 运行库（{0}）：llama-server.exe 会以 0xC0000135 退出", [vcRuntime.missing.join(', ')]),
+      hint: L("安装官方 VC++ Redistributable x64：https://aka.ms/vs/17/release/vc_redist.x64.exe（静默参数 /install /quiet /norestart）"),
     });
   }
   if (disk.ok && disk.freeGiB < LOW_DISK_GIB) {
     warnings.push({
       code: 'disk_low',
-      message: `目标磁盘剩余 ${disk.freeGiB} GiB，低于 ${LOW_DISK_GIB} GiB`,
-      hint: `清理 ${disk.path} 所在磁盘，或把部署目录换到空间更大的盘`,
+      message: L("目标磁盘剩余 {0} GiB，低于 {1} GiB", [disk.freeGiB, LOW_DISK_GIB]),
+      hint: L("清理 {0} 所在磁盘，或把部署目录换到空间更大的盘", [disk.path]),
     });
   } else if (disk.ok && disk.freeGiB < RECOMMENDED_DISK_GIB) {
     warnings.push({
       code: 'disk_tight',
-      message: `目标磁盘剩余 ${disk.freeGiB} GiB，安装 llama.cpp 建议至少 ${RECOMMENDED_DISK_GIB} GiB`,
+      message: L("目标磁盘剩余 {0} GiB，安装 llama.cpp 建议至少 {1} GiB", [disk.freeGiB, RECOMMENDED_DISK_GIB]),
     });
   }
   if (portState.router?.listening) {
     warnings.push({
       code: 'router_port_busy',
-      message: `Router 端口 ${portState.router.port} 已被占用`,
-      hint: '如果它不是本插件启动的 Router，请先停止占用进程或在配置里改端口',
+      message: L("Router 端口 {0} 已被占用", [portState.router.port]),
+      hint: L("如果它不是本插件启动的 Router，请先停止占用进程或在配置里改端口"),
     });
   }
 

@@ -16,10 +16,11 @@
  *   - block scalars `|` / `>` (basic)
  * Anything outside that throws `YamlLiteError` with the line number.
  */
+import { L } from '../msg.js';
 
 export class YamlLiteError extends Error {
   constructor(message, line) {
-    super(line ? `${message}（第 ${line} 行）` : message);
+    super(line ? L("{0}（第 {1} 行）", [message, line]) : message);
     this.name = 'YamlLiteError';
     this.line = line ?? null;
   }
@@ -53,7 +54,7 @@ function tokenize(source) {
     const withoutComment = stripComment(raw);
     if (withoutComment.trim() === '') return;
     const indentMatch = /^[ \t]*/.exec(withoutComment)[0];
-    if (indentMatch.includes('\t')) throw new YamlLiteError('YAML 缩进不能使用制表符', lineNo);
+    if (indentMatch.includes('\t')) throw new YamlLiteError(L("YAML 缩进不能使用制表符"), lineNo);
     const indent = indentMatch.length;
     const content = withoutComment.slice(indent).trimEnd();
     if (content === '---' || content === '...') return;
@@ -88,23 +89,23 @@ function splitKeyValue(text, lineNo) {
 }
 
 function parseKey(raw, lineNo) {
-  if (raw === '') throw new YamlLiteError('映射键不能为空', lineNo);
+  if (raw === '') throw new YamlLiteError(L("映射键不能为空"), lineNo);
   if (raw.startsWith('"') || raw.startsWith("'")) return parseQuoted(raw, lineNo);
-  if (raw.startsWith('&') || raw.startsWith('*')) throw new YamlLiteError('不支持 YAML 锚点/别名', lineNo);
+  if (raw.startsWith('&') || raw.startsWith('*')) throw new YamlLiteError(L("不支持 YAML 锚点/别名"), lineNo);
   return raw;
 }
 
 function parseQuoted(raw, lineNo) {
   const quote = raw[0];
   if (quote === "'") {
-    if (raw.length < 2 || !raw.endsWith("'")) throw new YamlLiteError('单引号字符串未闭合', lineNo);
+    if (raw.length < 2 || !raw.endsWith("'")) throw new YamlLiteError(L("单引号字符串未闭合"), lineNo);
     return raw.slice(1, -1).replace(/''/g, "'");
   }
-  if (raw.length < 2 || !raw.endsWith('"')) throw new YamlLiteError('双引号字符串未闭合', lineNo);
+  if (raw.length < 2 || !raw.endsWith('"')) throw new YamlLiteError(L("双引号字符串未闭合"), lineNo);
   try {
     return JSON.parse(raw);
   } catch {
-    throw new YamlLiteError('双引号字符串无法解析', lineNo);
+    throw new YamlLiteError(L("双引号字符串无法解析"), lineNo);
   }
 }
 
@@ -116,7 +117,7 @@ function parseScalarToken(raw, lineNo) {
     return value;
   }
   if (text.startsWith('&') || text.startsWith('*')) {
-    throw new YamlLiteError('不支持 YAML 锚点/别名', lineNo);
+    throw new YamlLiteError(L("不支持 YAML 锚点/别名"), lineNo);
   }
   if (text.startsWith('!')) {
     // `!!js "true"` and friends: keep the raw form as text, never evaluate it.
@@ -148,7 +149,7 @@ function parseFlow(text, lineNo) {
       pos += 1;
     }
     const token = text.slice(start, pos).trim();
-    if (token === '') fail('flow 集合里缺值');
+    if (token === '') fail(L("flow 集合里缺值"));
     return parseScalarToken(token, lineNo);
   }
 
@@ -165,7 +166,7 @@ function parseFlow(text, lineNo) {
       }
       pos += 1;
     }
-    return fail('flow 字符串未闭合');
+    return fail(L("flow 字符串未闭合"));
   }
 
   function parseObject() {
@@ -182,16 +183,16 @@ function parseFlow(text, lineNo) {
         while (pos < text.length && text[pos] !== ':' && text[pos] !== '}' && text[pos] !== ',') pos += 1;
         key = text.slice(start, pos).trim();
       }
-      if (!key) fail('flow 映射缺少键');
+      if (!key) fail(L("flow 映射缺少键"));
       skip();
-      if (text[pos] !== ':') fail('flow 映射缺少冒号');
+      if (text[pos] !== ':') fail(L("flow 映射缺少冒号"));
       pos += 1;
-      if (Object.hasOwn(out, key)) fail(`重复的键：${key}`);
+      if (Object.hasOwn(out, key)) fail(L("重复的键：{0}", [key]));
       out[key] = parseValue(false);
       skip();
       if (text[pos] === ',') { pos += 1; continue; }
       if (text[pos] === '}') { pos += 1; return out; }
-      fail('flow 映射未闭合');
+      fail(L("flow 映射未闭合"));
     }
   }
 
@@ -205,13 +206,13 @@ function parseFlow(text, lineNo) {
       skip();
       if (text[pos] === ',') { pos += 1; continue; }
       if (text[pos] === ']') { pos += 1; return out; }
-      fail('flow 数组未闭合');
+      fail(L("flow 数组未闭合"));
     }
   }
 
   const value = parseValue(false);
   skip();
-  if (pos !== text.length) fail(`flow 值后有多余内容：${text.slice(pos)}`);
+  if (pos !== text.length) fail(L("flow 值后有多余内容：{0}", [text.slice(pos)]));
   return value;
 }
 
@@ -243,7 +244,7 @@ export function parseYamlLite(source) {
   }
 
   function assignEntry(target, key, rest, lineNo, nestedThreshold) {
-    if (Object.hasOwn(target, key)) throw new YamlLiteError(`映射键重复：${key}`, lineNo);
+    if (Object.hasOwn(target, key)) throw new YamlLiteError(L("映射键重复：{0}", [key]), lineNo);
     if (rest === '') {
       const next = peek();
       target[key] = next && next.indent > nestedThreshold ? parseNode(next.indent) : null;
@@ -266,7 +267,7 @@ export function parseYamlLite(source) {
       if (line.indent !== indent) break;
       if (line.content === '-' || line.content.startsWith('- ')) break;
       const kv = splitKeyValue(line.content, line.lineNo);
-      if (!kv) throw new YamlLiteError(`期望 "key: value"，实际是：${line.content}`, line.lineNo);
+      if (!kv) throw new YamlLiteError(L("期望 \"key: value\"，实际是：{0}", [line.content]), line.lineNo);
       index += 1;
       assignEntry(target, kv.key, kv.rest, line.lineNo, indent);
     }
@@ -312,7 +313,7 @@ export function parseYamlLite(source) {
   const value = parseNode(0);
   if (index < lines.length) {
     const line = lines[index];
-    throw new YamlLiteError(`缩进不一致或存在无法归属的内容：${line.content}`, line.lineNo);
+    throw new YamlLiteError(L("缩进不一致或存在无法归属的内容：{0}", [line.content]), line.lineNo);
   }
   return value;
 }

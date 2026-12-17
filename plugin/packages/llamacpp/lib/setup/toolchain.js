@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnCapture } from '../procs.js';
+import { L } from '../msg.js';
 
 function firstLine(text) {
   return String(text || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
@@ -121,19 +122,19 @@ export async function detectToolchain(options = {}) {
   const hints = [];
   if (!vs) {
     missing.push('vs');
-    hints.push('缺少 Visual Studio 2022 C++ 工具链：安装 VS 2022 Build Tools 并勾选「使用 C++ 的桌面开发」（或安装 VS Community）。');
+    hints.push(L("缺少 Visual Studio 2022 C++ 工具链：安装 VS 2022 Build Tools 并勾选「使用 C++ 的桌面开发」（或安装 VS Community）。"));
   }
   if (!cmake.found) {
     missing.push('cmake');
-    hints.push('缺少 CMake：安装 CMake 并加入 PATH，或在 Visual Studio Installer 勾选「用于 Windows 的 C++ CMake 工具」。');
+    hints.push(L("缺少 CMake：安装 CMake 并加入 PATH，或在 Visual Studio Installer 勾选「用于 Windows 的 C++ CMake 工具」。"));
   }
   if (!ninja.found) {
     missing.push('ninja');
-    hints.push('缺少 Ninja：安装 Ninja 并加入 PATH（VS 的 CMake 工具组件自带 ninja.exe）。');
+    hints.push(L("缺少 Ninja：安装 Ninja 并加入 PATH（VS 的 CMake 工具组件自带 ninja.exe）。"));
   }
   if (variant === 'cuda' && !nvcc.found) {
     missing.push('cuda');
-    hints.push('选择了 CUDA 构建但找不到 nvcc：安装 CUDA Toolkit 13.x 并确保 bin 目录在 PATH（或设置 CUDA_PATH）。');
+    hints.push(L("选择了 CUDA 构建但找不到 nvcc：安装 CUDA Toolkit 13.x 并确保 bin 目录在 PATH（或设置 CUDA_PATH）。"));
   }
   return {
     ok: missing.length === 0,

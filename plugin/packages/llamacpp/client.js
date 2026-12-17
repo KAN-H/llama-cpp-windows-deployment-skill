@@ -359,7 +359,7 @@ window.__ModuleLoader__.load({
     }
 
     function apiGet(url) {
-      return fetch(url, { cache: 'no-store', headers: { accept: 'application/json' } })
+      return fetch(url, { cache: 'no-store', headers: { accept: 'application/json', 'x-llamacpp-lang': I18N.lang } })
         .then(readEnvelope)
         .then(function (env) {
           if (env.status >= 400 || !env.body || env.body.ok === false) {
@@ -377,7 +377,7 @@ window.__ModuleLoader__.load({
       return fetch(url, {
         method: 'POST',
         cache: 'no-store',
-        headers: { 'content-type': 'application/json', 'x-dsh-llamacpp': '1', accept: 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-dsh-llamacpp': '1', accept: 'application/json', 'x-llamacpp-lang': I18N.lang },
         body: JSON.stringify(payload || {}),
       }).then(readEnvelope);
     }
@@ -396,7 +396,7 @@ window.__ModuleLoader__.load({
 
     /** GET 但把 `ok:false` 也当数据返回（菜单/归属/路由管理这类"读不到也要给人话"的端点）。 */
     function apiGetSoft(url) {
-      return fetch(url, { cache: 'no-store', headers: { accept: 'application/json' } })
+      return fetch(url, { cache: 'no-store', headers: { accept: 'application/json', 'x-llamacpp-lang': I18N.lang } })
         .then(readEnvelope)
         .then(function (env) {
           var body = env.body;
@@ -3764,6 +3764,10 @@ window.__ModuleLoader__.load({
         writeLangPref(pref);
         return loadI18n(pref).then(function () {
           setI18n({ ready: true, pref: I18N.pref, error: null });
+          // Server-supplied text (warnings, reasons, verdicts, capability tables)
+          // is localized per request, so re-fetch everything in the new language.
+          setRun(null);
+          refreshAll();
         }, function (error) {
           showToast('Language pack failed: ' + String(error && error.message ? error.message : error), 'bad');
         });
@@ -4017,7 +4021,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 } },
           toolbar,
           // key 随视图变化 + lm-enter：换页时重挂载并播一次入场动画（纯 CSS，不引入状态机）。
-        h('div', { key: view, className: 'lm-enter', style: Object.assign({}, S.body, { padding: compact ? 12 : 16, gap: compact ? 10 : 12 }) },
+        h('div', { key: view + ':' + I18N.lang, className: 'lm-enter', style: Object.assign({}, S.body, { padding: compact ? 12 : 16, gap: compact ? 10 : 12 }) },
             withBoundary(h('div', { style: { display: 'flex', flexDirection: 'column', gap: compact ? 10 : 12, minWidth: 0 } }, renderView())))),
         renderDrawer(),
         toast

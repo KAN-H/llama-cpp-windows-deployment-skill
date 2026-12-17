@@ -17,6 +17,7 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { redactDeep } from './redact.js';
+import { L } from './msg.js';
 
 const PS_TIMEOUT_MS = 8000;
 const STOP_TIMEOUT_MS = 15000;
@@ -81,14 +82,14 @@ export function verifyOwnerRow(row, { root, port }) {
   const reasons = [];
   const name = String(row?.name || '');
   const exe = String(row?.exe || '');
-  if (!row || !row.pid) reasons.push('端口上没有进程');
-  if (name.toLowerCase() !== 'llama-server.exe') reasons.push(`进程名不是 llama-server.exe（实际 ${name || '-'}）`);
+  if (!row || !row.pid) reasons.push(L("端口上没有进程"));
+  if (name.toLowerCase() !== 'llama-server.exe') reasons.push(L("进程名不是 llama-server.exe（实际 {0}）", [name || '-']));
   const expectedExe = root ? path.resolve(root, 'llama-server.exe') : '';
   const actualExe = exe ? path.resolve(exe) : '';
   if (!expectedExe || actualExe.toLowerCase() !== expectedExe.toLowerCase()) {
-    reasons.push('可执行路径与 launcherRoot 下的 llama-server.exe 不一致');
+    reasons.push(L("可执行路径与 launcherRoot 下的 llama-server.exe 不一致"));
   }
-  if (row?.hasPortFlag !== true) reasons.push('命令行里没有匹配该端口的 --port');
+  if (row?.hasPortFlag !== true) reasons.push(L("命令行里没有匹配该端口的 --port"));
   return { verified: reasons.length === 0, reasons };
 }
 
@@ -122,7 +123,7 @@ export async function listPortOwners({ ports, root, run }) {
   const executor = typeof run === 'function' ? run : spawnCapture;
   const wanted = (ports || []).map((port) => Math.trunc(Number(port))).filter((port) => port > 0 && port < 65536);
   if (process.platform !== 'win32') {
-    return { ok: false, code: 'platform_unsupported', error: '端口归属查询只在 Windows 上实现。', owners: [], generatedAt: new Date().toISOString() };
+    return { ok: false, code: 'platform_unsupported', error: L("端口归属查询只在 Windows 上实现。"), owners: [], generatedAt: new Date().toISOString() };
   }
   if (!wanted.length) return { ok: true, owners: [], generatedAt: new Date().toISOString() };
   const result = await executor('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ownerScript(wanted)], PS_TIMEOUT_MS);
@@ -130,7 +131,7 @@ export async function listPortOwners({ ports, root, run }) {
     return {
       ok: false,
       code: 'owner_query_failed',
-      error: firstLine(result.stderr) || 'PowerShell 端口归属查询失败',
+      error: firstLine(result.stderr) || L("PowerShell 端口归属查询失败"),
       owners: [],
       generatedAt: new Date().toISOString(),
     };
@@ -139,7 +140,7 @@ export async function listPortOwners({ ports, root, run }) {
   const owners = wanted.map((port) => {
     const row = rows.find((item) => Math.trunc(Number(item?.port)) === port) || null;
     if (!row) {
-      return { port, pid: null, name: '', exe: '', verified: false, reasons: ['端口上没有监听进程'] };
+      return { port, pid: null, name: '', exe: '', verified: false, reasons: [L("端口上没有监听进程")] };
     }
     const check = verifyOwnerRow(row, { root, port });
     return {
@@ -162,16 +163,16 @@ export async function stopPortService({ port, root, run }) {
   const executor = typeof run === 'function' ? run : spawnCapture;
   const wanted = Math.trunc(Number(port));
   if (process.platform !== 'win32') {
-    return { ok: false, code: 'platform_unsupported', error: '停止服务只在 Windows 上实现。' };
+    return { ok: false, code: 'platform_unsupported', error: L("停止服务只在 Windows 上实现。") };
   }
-  if (!(wanted > 0 && wanted < 65536)) return { ok: false, code: 'bad_port', error: '非法端口。' };
+  if (!(wanted > 0 && wanted < 65536)) return { ok: false, code: 'bad_port', error: L("非法端口。") };
   const owners = await listPortOwners({ ports: [wanted], root, run: executor });
   const owner = owners.owners[0];
   if (!owner || !owner.verified) {
     return {
       ok: false,
       code: 'stop_not_verified',
-      error: `端口 ${wanted} 上没有校验通过的 llama-server.exe 进程，拒绝停止（不按名称/端口盲杀）。`,
+      error: L("端口 {0} 上没有校验通过的 llama-server.exe 进程，拒绝停止（不按名称/端口盲杀）。", [wanted]),
       reasons: owner?.reasons || [],
       owner: owner || null,
     };
@@ -181,7 +182,7 @@ export async function stopPortService({ port, root, run }) {
     return {
       ok: false,
       code: 'stop_failed',
-      error: firstLine(result.stderr) || `taskkill 退出码 ${result.status}`,
+      error: firstLine(result.stderr) || L("taskkill 退出码 {0}", [result.status]),
       owner,
     };
   }
@@ -191,6 +192,6 @@ export async function stopPortService({ port, root, run }) {
     pid: owner.pid,
     name: owner.name,
     exe: owner.exe,
-    note: '已终止该端口的 llama-server（只终止这一个进程树）。原来的控制台窗口可能停在 pause，关掉即可。',
+    note: L("已终止该端口的 llama-server（只终止这一个进程树）。原来的控制台窗口可能停在 pause，关掉即可。"),
   });
 }

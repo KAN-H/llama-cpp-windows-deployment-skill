@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { L } from '../msg.js';
 
 const SHARD_RE = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/i;
 const MMPROJ_RE = /^mmproj.*\.gguf$/i;
@@ -67,18 +68,18 @@ export function inspectModelDir(dir) {
       if (!group.parts.has(part)) missing.push(`${prefix}-${String(part).padStart(5, '0')}-of-${String(group.total).padStart(5, '0')}.gguf`);
     }
     if (missing.length) {
-      issues.push(issue('missing_shard', `分片不完整：缺少 ${missing.length} 个分片`, {
-        model: prefix, missing, hint: '把所有分片（-00001-of-0000N 到 -0000N-of-0000N）放进同一个目录后再导入。',
+      issues.push(issue('missing_shard', L("分片不完整：缺少 {0} 个分片", [missing.length]), {
+        model: prefix, missing, hint: L("把所有分片（-00001-of-0000N 到 -0000N-of-0000N）放进同一个目录后再导入。"),
       }));
     }
   }
-  if (files.length === 0) issues.push(issue('no_gguf', '目录里没有 .gguf 文件', { hint: '把 GGUF 模型文件（分片要放全）放进模型目录。' }));
+  if (files.length === 0) issues.push(issue('no_gguf', L("目录里没有 .gguf 文件"), { hint: L("把 GGUF 模型文件（分片要放全）放进模型目录。") }));
   for (const file of files) {
-    if (file.size === 0) issues.push(issue('empty_file', `${file.name} 是 0 字节`, { file: file.name, hint: '下载不完整；重新下载该文件。' }));
+    if (file.size === 0) issues.push(issue('empty_file', L("{0} 是 0 字节", [file.name]), { file: file.name, hint: L("下载不完整；重新下载该文件。") }));
   }
   if (NON_ASCII_RE.test(dir)) {
-    issues.push(issue('non_ascii_path', `模型路径包含非 ASCII 字符：${dir}`, {
-      hint: '某些 Windows 控制台代码页会把中文路径变成乱码导致加载失败；建议把模型放在纯英文/数字路径下。',
+    issues.push(issue('non_ascii_path', L("模型路径包含非 ASCII 字符：{0}", [dir]), {
+      hint: L("某些 Windows 控制台代码页会把中文路径变成乱码导致加载失败；建议把模型放在纯英文/数字路径下。"),
       severity: 'warning',
     }));
   }
@@ -136,13 +137,13 @@ function sanitizeName(name) {
  * @param {{ source: string, chatDir: string }} options
  */
 export function planModelImport({ source, chatDir }) {
-  if (!chatDir) return { ok: false, code: 'bad_request', error: '缺少模型目录（chatDir）' };
-  if (!source) return { ok: false, code: 'bad_request', error: '缺少 source（GGUF 文件或包含它的目录）' };
+  if (!chatDir) return { ok: false, code: 'bad_request', error: L("缺少模型目录（chatDir）") };
+  if (!source) return { ok: false, code: 'bad_request', error: L("缺少 source（GGUF 文件或包含它的目录）") };
   let stat;
   try {
     stat = fs.statSync(source);
   } catch {
-    return { ok: false, code: 'source_missing', error: `找不到要导入的模型：${source}`, hint: '确认路径存在。' };
+    return { ok: false, code: 'source_missing', error: L("找不到要导入的模型：{0}", [source]), hint: L("确认路径存在。") };
   }
 
   let sourceDir = path.dirname(source);
@@ -154,7 +155,7 @@ export function planModelImport({ source, chatDir }) {
     files = listGguf(sourceDir);
   } else {
     if (!source.toLowerCase().endsWith('.gguf')) {
-      return { ok: false, code: 'bad_source', error: `不是 .gguf 文件：${source}` };
+      return { ok: false, code: 'bad_source', error: L("不是 .gguf 文件：{0}", [source]) };
     }
     // A shard or a file inside a dedicated model folder brings its siblings.
     const siblings = listGguf(sourceDir);
@@ -170,7 +171,7 @@ export function planModelImport({ source, chatDir }) {
   }
   const gguf = files.filter((file) => !MMPROJ_RE.test(file.name));
   if (gguf.length === 0) {
-    return { ok: false, code: 'no_gguf', error: `${source} 里没有 .gguf 模型文件`, hint: '选择一个 .gguf 文件，或包含 .gguf 的模型目录。' };
+    return { ok: false, code: 'no_gguf', error: L("{0} 里没有 .gguf 模型文件", [source]), hint: L("选择一个 .gguf 文件，或包含 .gguf 的模型目录。") };
   }
 
   const issues = [];
@@ -187,18 +188,18 @@ export function planModelImport({ source, chatDir }) {
     for (let part = 1; part <= group.total; part += 1) {
       if (!group.parts.has(part)) missing.push(`${prefix}-${String(part).padStart(5, '0')}-of-${String(group.total).padStart(5, '0')}.gguf`);
     }
-    if (missing.length) issues.push(issue('missing_shard', `分片不完整：缺少 ${missing.join(', ')}`, { missing }));
+    if (missing.length) issues.push(issue('missing_shard', L("分片不完整：缺少 {0}", [missing.join(', ')]), { missing }));
   }
   const empty = files.filter((file) => file.size === 0).map((file) => file.name);
-  if (empty.length) issues.push(issue('empty_file', `这些文件是 0 字节：${empty.join(', ')}`, { files: empty }));
+  if (empty.length) issues.push(issue('empty_file', L("这些文件是 0 字节：{0}", [empty.join(', ')]), { files: empty }));
   if (issues.length) {
     return {
       ok: false,
       code: issues[0].code === 'missing_shard' ? 'missing_shard' : issues[0].code,
       error: issues[0].message,
       hint: issues[0].code === 'missing_shard'
-        ? '补齐缺失的分片（所有 -XXXXX-of-XXXXX.gguf 放同一目录）后再导入。'
-        : '重新下载损坏/空文件后再导入。',
+        ? L("补齐缺失的分片（所有 -XXXXX-of-XXXXX.gguf 放同一目录）后再导入。")
+        : L("重新下载损坏/空文件后再导入。"),
       issues,
     };
   }
@@ -207,16 +208,16 @@ export function planModelImport({ source, chatDir }) {
   const destDir = path.join(chatDir, modelName);
   const warnings = [];
   if (NON_ASCII_RE.test(destDir)) {
-    warnings.push(issue('non_ascii_path', `目标路径包含非 ASCII 字符：${destDir}`, {
+    warnings.push(issue('non_ascii_path', L("目标路径包含非 ASCII 字符：{0}", [destDir]), {
       severity: 'warning',
-      hint: '某些 Windows 控制台代码页会让中文路径在 .bat 中乱码；建议模型目录使用纯英文路径。',
+      hint: L("某些 Windows 控制台代码页会让中文路径在 .bat 中乱码；建议模型目录使用纯英文路径。"),
     }));
   }
   if (fs.existsSync(destDir)) {
     return {
       ok: false, code: 'model_exists',
-      error: `目标目录已存在：${destDir}`,
-      hint: '模型目录里已有同名目录；改一下源目录名，或先移除旧目录后再导入。',
+      error: L("目标目录已存在：{0}", [destDir]),
+      hint: L("模型目录里已有同名目录；改一下源目录名，或先移除旧目录后再导入。"),
       destDir, modelName,
     };
   }
@@ -246,7 +247,7 @@ export function importModel({ source, chatDir }) {
     }
   } catch (error) {
     try { fs.rmSync(plan.destDir, { recursive: true, force: true }); } catch { /* best effort */ }
-    return { ok: false, code: 'copy_failed', error: `复制模型失败：${String(error?.message ?? error)}`, destDir: plan.destDir };
+    return { ok: false, code: 'copy_failed', error: L("复制模型失败：{0}", [String(error?.message ?? error)]), destDir: plan.destDir };
   }
   const inspected = inspectModelDir(plan.destDir);
   return {

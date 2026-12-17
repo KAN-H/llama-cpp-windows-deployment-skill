@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { incompatibleLauncherOption, resolveLauncherRoot, runHubCommand } from './launcher.js';
+import { L } from './msg.js';
 
 /** overrides 相对启动器根的位置（与 llama_hub.py 的 BASE / preset-overrides.json 一致）。 */
 const OVERRIDES_REL = path.join('launcher', 'preset-overrides.json');
@@ -62,6 +63,11 @@ function extractJson(text) {
  * 跑一条非交互式参数命令。
  * @returns {Promise<{ ok: boolean, data: object|null, elapsedMs: number, exitCode: number|null, text: string, error?: string }>}
  */
+/** Launcher plan payload: localize the fixed tunable label the panel shows. */
+function localizePlanData(plan) {
+  if (!plan || typeof plan !== 'object') return plan;
+  return { ...plan, label: typeof plan.label === 'string' ? L(plan.label) : plan.label };
+}
 async function runParamCommand(cfg, args) {
   const root = resolveLauncherRoot(cfg.launcherRoot).root;
   const result = await runHubCommand({
@@ -86,7 +92,7 @@ async function runParamCommand(cfg, args) {
   if (!data) {
     return {
       ok: false, data: null, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text,
-      error: `启动器没有返回 JSON（exit ${result.exitCode}）：${String(result.text || '').split('\n')[0] || '无输出'}`,
+      error: L("启动器没有返回 JSON（exit {0}）：{1}", [result.exitCode, String(result.text || '').split('\n')[0] || L("无输出")]),
     };
   }
   return { ok: result.ok === true && data.ok === true, data, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text };
@@ -105,8 +111,8 @@ export async function planParamChange(cfg, input) {
   // 这里仍转发 unsafe（老脚本/老令牌不受影响），但面板已不再靠它做安全闸门——
   // 真正的闸门改成「红色常显 + 连点两次确认」（client.js 的写入按钮）。
   const unsafe = input?.unsafe === true;
-  if (!rel) return { ok: false, error: '缺少 rel（模型目录名或模型 id）', code: 'bad_request' };
-  if (!key) return { ok: false, error: '缺少 key（参数名）', code: 'bad_request' };
+  if (!rel) return { ok: false, error: L("缺少 rel（模型目录名或模型 id）"), code: 'bad_request' };
+  if (!key) return { ok: false, error: L("缺少 key（参数名）"), code: 'bad_request' };
   const args = unset
     ? ['--param-plan-unset', rel, key, '--json']
     : ['--param-plan', rel, key, String(input?.value ?? ''), '--json'];
@@ -116,7 +122,7 @@ export async function planParamChange(cfg, input) {
     const error = run.data?.error;
     return {
       ok: false,
-      error: error?.message || run.error || '预检失败',
+      error: error?.message || run.error || L("预检失败"),
       code: error?.code || run.code || 'command_failed',
       hint: error?.hint || null,
       unsafe,
@@ -127,14 +133,14 @@ export async function planParamChange(cfg, input) {
   }
   const sha = sha256File(overridesPathFor(cfg));
   if (!sha || sha !== run.data.overridesSha256) {
-    return { ok: false, code: 'file_changed', error: '参数文件在预检期间发生变化：请重新预检' };
+    return { ok: false, code: 'file_changed', error: L("参数文件在预检期间发生变化：请重新预检") };
   }
   const expiresAt = Date.now() + TOKEN_TTL_MS;
   const value = unset ? null : run.data.new;
   const token = tokenFor({ action: 'param', rel: run.data.rel, key: run.data.key, value, unset, unsafe, sha, expiresAt });
   return {
     ok: true,
-    plan: run.data,
+    plan: localizePlanData(run.data),
     unsafe,
     token,
     expiresAt,
@@ -156,14 +162,14 @@ export async function applyParamChange(cfg, input) {
   const unset = input?.unset === true;
   const unsafe = input?.unsafe === true;
   const confirm = input?.confirm && typeof input.confirm === 'object' ? input.confirm : {};
-  if (!rel || !key) return { ok: false, error: '缺少 rel / key', code: 'bad_request' };
-  if (!confirm.token) return { ok: false, error: '缺少一次性确认令牌：请先调「预检」再确认写入', code: 'token_required' };
+  if (!rel || !key) return { ok: false, error: L("缺少 rel / key"), code: 'bad_request' };
+  if (!confirm.token) return { ok: false, error: L("缺少一次性确认令牌：请先调「预检」再确认写入"), code: 'token_required' };
   if (!Number.isFinite(Number(confirm.expiresAt)) || Date.now() > Number(confirm.expiresAt)) {
-    return { ok: false, error: '确认令牌已过期（5 分钟）：请重新预检', code: 'token_expired' };
+    return { ok: false, error: L("确认令牌已过期（5 分钟）：请重新预检"), code: 'token_expired' };
   }
   const sha = sha256File(overridesPathFor(cfg));
   if (!sha || sha !== String(confirm.sha || '')) {
-    return { ok: false, error: 'preset-overrides.json 在预检之后被改动过：请重新预检', code: 'file_changed' };
+    return { ok: false, error: L("preset-overrides.json 在预检之后被改动过：请重新预检"), code: 'file_changed' };
   }
   const rawValue = unset ? null : (input?.value ?? null);
   // 预检令牌里的 value 是启动器解析后的 new（int 或枚举字符串）；调用方可能传
@@ -179,7 +185,7 @@ export async function applyParamChange(cfg, input) {
     }));
   }
   if (!tokenCandidates.includes(String(confirm.token))) {
-    return { ok: false, error: '确认令牌与本次请求不匹配：请重新预检', code: 'token_mismatch' };
+    return { ok: false, error: L("确认令牌与本次请求不匹配：请重新预检"), code: 'token_mismatch' };
   }
 
   const args = unset
@@ -191,7 +197,7 @@ export async function applyParamChange(cfg, input) {
     const error = run.data?.error;
     return {
       ok: false,
-      error: error?.message || run.error || '写入失败',
+      error: error?.message || run.error || L("写入失败"),
       code: error?.code || run.code || 'command_failed',
       hint: error?.hint || null,
       data: run.data,
@@ -207,13 +213,13 @@ export async function applyParamChange(cfg, input) {
     : run.data.backup || null;
   return {
     ok: true,
-    plan: run.data,
+    plan: localizePlanData(run.data),
     unsafe,
     backup,
     overridesPath: overridesPathFor(cfg),
     overridesSha256: run.data.overridesSha256 || null,
     elapsedMs: run.elapsedMs,
-    hint: '已写入 preset-overrides.json。要让 router / 启动器生效，还需点「应用更新（--yes）」重建。',
+    hint: L("已写入 preset-overrides.json。要让 router / 启动器生效，还需点「应用更新（--yes）」重建。"),
   };
 }
 
@@ -234,24 +240,24 @@ export async function applyParamChange(cfg, input) {
  */
 export async function restoreOverridesFromBackup(cfg, backupPath, expectedSha, backupSha) {
   const root = resolveLauncherRoot(cfg.launcherRoot).root;
-  if (!root) return { ok: false, code: 'launcher_root_missing', error: `launcherRoot 不可用：${root || '(未配置)'}` };
+  if (!root) return { ok: false, code: 'launcher_root_missing', error: L("launcherRoot 不可用：{0}", [root || L("(未配置)")]) };
   const backupDir = path.resolve(root, 'launcher', 'backup');
   let source;
   try {
     source = path.resolve(String(backupPath || ''));
   } catch {
-    return { ok: false, code: 'bad_backup_path', error: '备份路径非法' };
+    return { ok: false, code: 'bad_backup_path', error: L("备份路径非法") };
   }
   if (!source.toLowerCase().startsWith(backupDir.toLowerCase() + path.sep)
     || path.dirname(source).toLowerCase() !== backupDir.toLowerCase()
     || !/^preset-overrides\.json\.bak-\d{8}-\d{6}(?:-\d+)?$/.test(path.basename(source))) {
     return {
       ok: false, code: 'bad_backup_path',
-      error: `拒绝从非启动器备份恢复：${source}`,
+      error: L("拒绝从非启动器备份恢复：{0}", [source]),
     };
   }
   if (!/^[a-f0-9]{64}$/.test(expectedSha || '') || !/^[a-f0-9]{64}$/.test(backupSha || '')) {
-    return { ok: false, code: 'missing_hash', error: '缺少可靠的写后或备份哈希：拒绝自动回滚' };
+    return { ok: false, code: 'missing_hash', error: L("缺少可靠的写后或备份哈希：拒绝自动回滚") };
   }
   const run = await runParamCommand(cfg, [
     '--param-restore', path.basename(source), '--expected-sha', expectedSha,
@@ -260,7 +266,7 @@ export async function restoreOverridesFromBackup(cfg, backupPath, expectedSha, b
   if (!run.ok) return {
     ok: false,
     code: run.data?.error?.code || run.code || 'restore_failed',
-    error: run.data?.error?.message || run.error || '启动器回滚失败',
+    error: run.data?.error?.message || run.error || L("启动器回滚失败"),
   };
   const forensicName = run.data.forensicName;
   return {
@@ -289,7 +295,7 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
   const restore = typeof options.restore === 'function' ? options.restore : restoreOverridesFromBackup;
   if (typeof runRebuild !== 'function') {
     // 没有重建执行器就绝不落盘：半开状态正是这次要消灭的东西。
-    return { ok: false, code: 'rebuild_unavailable', error: '缺少重建执行器：拒绝写入，避免留下"写了但没重建"的状态' };
+    return { ok: false, code: 'rebuild_unavailable', error: L("缺少重建执行器：拒绝写入，避免留下\"写了但没重建\"的状态") };
   }
   const written = await write(cfg, input);
   if (!written || written.ok !== true) return written;
@@ -299,8 +305,8 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
       ok: false,
       code: 'rollback_unavailable',
       applied: false,
-      rebuild: { ok: false, skipped: true, reason: '启动器没有返回可靠的备份路径或写后哈希，已跳过重建' },
-      hint: '参数可能已写入，但无法安全自动回滚。请核对文件与备份后手动重建。',
+      rebuild: { ok: false, skipped: true, reason: L("启动器没有返回可靠的备份路径或写后哈希，已跳过重建") },
+      hint: L("参数可能已写入，但无法安全自动回滚。请核对文件与备份后手动重建。"),
     };
   }
   // 重建执行器抛异常也必须走回滚：把它统一收成 {ok:false}，绝不能让它把
@@ -308,9 +314,9 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
   const callRebuild = async () => {
     try {
       const result = await runRebuild();
-      return result && typeof result === 'object' ? result : { ok: false, verdict: '重建执行器没有返回结果' };
+      return result && typeof result === 'object' ? result : { ok: false, verdict: L("重建执行器没有返回结果") };
     } catch (error) {
-      return { ok: false, verdict: '重建执行器抛异常', error: String(error?.message ?? error) };
+      return { ok: false, verdict: L("重建执行器抛异常"), error: String(error?.message ?? error) };
     }
   };
   const rebuild = await callRebuild();
@@ -321,19 +327,19 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
       applied: true,
       rolledBack: false,
       rebuild,
-      hint: '已写入并重建。运行中的 Router 仍需重启才会读到新 ini。',
+      hint: L("已写入并重建。运行中的 Router 仍需重启才会读到新 ini。"),
     };
   }
   // —— 重建失败：回滚 overrides，再用原值重建一次把生成物带回一致 ——
   const rollback = await restore(cfg, written.backup, written.overridesSha256, input?.confirm?.sha);
   const recovery = rollback.ok ? await callRebuild() : null;
   const rolledBack = rollback.ok === true;
-  const verdict = rebuild.verdict || rebuild.error || (rebuild.timedOut ? '重建超时' : '重建失败');
+  const verdict = rebuild.verdict || rebuild.error || (rebuild.timedOut ? L("重建超时") : L("重建失败"));
   if (!rolledBack) {
     return {
       ok: false,
       code: 'rebuild_failed_rollback_failed',
-      error: `修改失败，且无法安全自动回滚：${rollback.error || '未知原因'}（备份：${written.backup}）`,
+      error: L("修改失败，且无法安全自动回滚：{0}（备份：{1}）", [rollback.error || L("未知原因"), written.backup]),
       rollbackError: rollback.error || null,
       write: written,
       rebuild,
@@ -341,7 +347,7 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
       recovery,
       rolledBack: false,
       applied: false,
-      hint: '为避免覆盖其他修改，未自动恢复；参数与生成物状态可能不一致，请检查后再重建。',
+      hint: L("为避免覆盖其他修改，未自动恢复；参数与生成物状态可能不一致，请检查后再重建。"),
     };
   }
   if (recovery && recovery.ok === false) {
@@ -349,27 +355,27 @@ export async function applyParamAndRebuild(cfg, input, options = {}) {
     return {
       ok: false,
       code: 'rebuild_failed_recovery_failed',
-      error: `修改失败：参数已回滚到修改前，但回滚后的重建也没有成功`
-        + `（${recovery.verdict || recovery.error || '未知原因'}）—— 启动器生成物的状态未知。`,
+      error: L("修改失败：参数已回滚到修改前，但回滚后的重建也没有成功")
+        + L("（{0}）—— 启动器生成物的状态未知。", [recovery.verdict || recovery.error || L("未知原因")]),
       write: written,
       rebuild,
       rollback,
       recovery,
       rolledBack: true,
       applied: false,
-      hint: '参数是安全的（已回到原值），但 ini/.bat 可能停在中间状态：点一次「应用更新（--yes）」核对后再加载模型。',
+      hint: L("参数是安全的（已回到原值），但 ini/.bat 可能停在中间状态：点一次「应用更新（--yes）」核对后再加载模型。"),
     };
   }
   return {
     ok: false,
     code: 'rebuild_failed',
-    error: `修改失败：重建没有成功，参数已自动回滚到修改前（原值未变）。原因：${verdict}`,
+    error: L("修改失败：重建没有成功，参数已自动回滚到修改前（原值未变）。原因：{0}", [verdict]),
     write: written,
     rebuild,
     rollback,
     recovery,
     rolledBack: true,
     applied: false,
-    hint: '参数已回到修改前；修好上面的原因后再试。',
+    hint: L("参数已回到修改前；修好上面的原因后再试。"),
   };
 }

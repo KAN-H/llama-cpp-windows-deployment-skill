@@ -13,6 +13,7 @@ import path from 'node:path';
 import { spawnCapture } from '../procs.js';
 import { setupError, verifyServerBinary } from './install-llamacpp.js';
 import { buildCommandLine, detectToolchain, findBuiltServer } from './toolchain.js';
+import { L } from '../msg.js';
 
 /** Kill a pid and its descendants. Only ever called with a pid we spawned. */
 export function killProcessTree(pid) {
@@ -101,19 +102,19 @@ function copyBinaries(fromDir, toDir) {
  */
 export async function importExistingServer(input, deps = {}) {
   const { from, launcherRoot } = input;
-  if (!launcherRoot) throw setupError('launcher_root_missing', '没有配置部署目录（launcherRoot）');
-  if (!from) throw setupError('bad_request', '缺少 from（已有 llama-server.exe 或其所在目录）');
+  if (!launcherRoot) throw setupError('launcher_root_missing', L("没有配置部署目录（launcherRoot）"));
+  if (!from) throw setupError('bad_request', L("缺少 from（已有 llama-server.exe 或其所在目录）"));
   let source = path.resolve(from);
   try {
     if (fs.statSync(source).isDirectory()) source = path.join(source, 'llama-server.exe');
   } catch {
-    throw setupError('import_missing', `找不到要导入的 llama-server.exe：${from}`, {
-      hint: '确认路径存在；如果是目录，目录里应当有 llama-server.exe 与同目录 DLL。',
+    throw setupError('import_missing', L("找不到要导入的 llama-server.exe：{0}", [from]), {
+      hint: L("确认路径存在；如果是目录，目录里应当有 llama-server.exe 与同目录 DLL。"),
     });
   }
   if (path.basename(source).toLowerCase() !== 'llama-server.exe' || !fs.existsSync(source)) {
-    throw setupError('import_missing', `不是有效的 llama-server.exe：${source}`, {
-      hint: '传入 llama-server.exe 的完整路径，或包含它的目录。',
+    throw setupError('import_missing', L("不是有效的 llama-server.exe：{0}", [source]), {
+      hint: L("传入 llama-server.exe 的完整路径，或包含它的目录。"),
     });
   }
   const files = copyBinaries(path.dirname(source), launcherRoot);
@@ -142,8 +143,8 @@ export async function importExistingServer(input, deps = {}) {
  */
 export async function buildLlamaCpp(job, deps = {}) {
   const { launcherRoot, input = {}, signal, progress = () => {}, log = () => {} } = job;
-  if (!launcherRoot) throw setupError('launcher_root_missing', '没有配置部署目录（launcherRoot）');
-  if (signal?.aborted) throw setupError('cancelled', '构建已取消');
+  if (!launcherRoot) throw setupError('launcher_root_missing', L("没有配置部署目录（launcherRoot）"));
+  if (signal?.aborted) throw setupError('cancelled', L("构建已取消"));
 
   if (input.importFrom) {
     progress({ phase: 'import', pct: 50 });
@@ -154,8 +155,8 @@ export async function buildLlamaCpp(job, deps = {}) {
 
   const sourceDir = input.sourceDir ? path.resolve(input.sourceDir) : '';
   if (!sourceDir || !fs.existsSync(path.join(sourceDir, 'CMakeLists.txt'))) {
-    throw setupError('source_missing', `找不到 llama.cpp 源码目录（需要含 CMakeLists.txt）：${sourceDir || '(空)'}`, {
-      hint: '下载 llama.cpp 源码（git clone https://github.com/ggml-org/llama.cpp 或源码压缩包）后传入 sourceDir；也可以传 importFrom 直接导入已有的 llama-server.exe。',
+    throw setupError('source_missing', L("找不到 llama.cpp 源码目录（需要含 CMakeLists.txt）：{0}", [sourceDir || L("(空)")]), {
+      hint: L("下载 llama.cpp 源码（git clone https://github.com/ggml-org/llama.cpp 或源码压缩包）后传入 sourceDir；也可以传 importFrom 直接导入已有的 llama-server.exe。"),
     });
   }
   const variant = input.variant === 'cuda' ? 'cuda' : 'cpu';
@@ -164,7 +165,7 @@ export async function buildLlamaCpp(job, deps = {}) {
   const detect = deps.detectToolchain || detectToolchain;
   const toolchain = await detect({ variant, run: deps.run });
   if (!toolchain.ok) {
-    throw setupError('toolchain_missing', `缺少构建工具：${toolchain.missing.join(', ')}`, {
+    throw setupError('toolchain_missing', L("缺少构建工具：{0}", [toolchain.missing.join(', ')]), {
       missing: toolchain.missing,
       hints: toolchain.hints,
       hint: toolchain.hints.join(' '),
@@ -192,11 +193,11 @@ export async function buildLlamaCpp(job, deps = {}) {
     killTree: deps.killTree,
     onLine: (line) => { log(line); },
   });
-  if (result.aborted || signal?.aborted) throw setupError('cancelled', '构建已取消（已终止进程树）');
+  if (result.aborted || signal?.aborted) throw setupError('cancelled', L("构建已取消（已终止进程树）"));
   if (result.status !== 0) {
     const tail = `${result.stderr || ''}\n${result.stdout || ''}`.split(/\r?\n/).filter(Boolean).slice(-5).join('\n');
-    throw setupError('build_failed', `cmake 构建失败（exit ${result.status}）`, {
-      hint: '查看作业日志定位原因（常见：缺少 VS 组件、CUDA 架构不匹配、磁盘空间不足）。',
+    throw setupError('build_failed', L("cmake 构建失败（exit {0}）", [result.status]), {
+      hint: L("查看作业日志定位原因（常见：缺少 VS 组件、CUDA 架构不匹配、磁盘空间不足）。"),
       tail,
     });
   }
@@ -204,8 +205,8 @@ export async function buildLlamaCpp(job, deps = {}) {
   progress({ phase: 'install', pct: 88 });
   const built = (deps.findBuiltServer || findBuiltServer)(buildDir);
   if (!built) {
-    throw setupError('build_output_missing', `构建结束但找不到 llama-server.exe（在 ${buildDir} 下）`, {
-      hint: '确认 CMake 参数包含 -DLLAMA_BUILD_SERVER=ON；或查看作业日志里的编译错误。',
+    throw setupError('build_output_missing', L("构建结束但找不到 llama-server.exe（在 {0} 下）", [buildDir]), {
+      hint: L("确认 CMake 参数包含 -DLLAMA_BUILD_SERVER=ON；或查看作业日志里的编译错误。"),
     });
   }
   const files = copyBinaries(path.dirname(built), launcherRoot);

@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { incompatibleLauncherOption, resolveLauncherRoot, runHubCommand } from './launcher.js';
+import { L } from './msg.js';
 
 /** models-config.bat 相对启动器根的位置（与 llama_hub.py 的 ROUTER_BAT 一致）。 */
 const ROUTER_BAT_REL = path.join('launcher', 'models-config.bat');
@@ -91,7 +92,7 @@ async function runRouterCommand(cfg, args) {
   if (!data) {
     return {
       ok: false, data: null, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text,
-      error: `启动器没有返回 JSON（exit ${result.exitCode}）：${String(result.text || '').split('\n')[0] || '无输出'}`,
+      error: L("启动器没有返回 JSON（exit {0}）：{1}", [result.exitCode, String(result.text || '').split('\n')[0] || L("无输出")]),
     };
   }
   return { ok: data.ok === true, data, elapsedMs: result.elapsedMs, exitCode: result.exitCode, text: result.text };
@@ -108,7 +109,7 @@ export async function readRouterKnobs(cfg) {
     return {
       ok: false,
       code: run.code || run.data?.error?.code || 'command_failed',
-      error: run.data?.error?.message || run.error || '读不到 Router 级参数',
+      error: run.data?.error?.message || run.error || L("读不到 Router 级参数"),
       hint: run.hint || run.data?.error?.hint || null,
       elapsedMs: run.elapsedMs,
     };
@@ -119,7 +120,7 @@ export async function readRouterKnobs(cfg) {
     bat: run.data?.bat || routerBatPathFor(cfg),
     knobs: knobs.map((item) => ({
       key: String(item?.key ?? ''),
-      label: String(item?.label ?? item?.key ?? ''),
+      label: L(String(item?.label ?? item?.key ?? '')),
       kind: String(item?.kind ?? ''),
       help: String(item?.help ?? ''),
       value: item?.value === null || item?.value === undefined ? null : String(item.value),
@@ -135,15 +136,15 @@ export async function readRouterKnobs(cfg) {
  */
 export async function planRouterKnob(cfg, input) {
   const key = String(input?.key || '').trim();
-  if (!key) return { ok: false, error: '缺少 key（参数名）', code: 'bad_request' };
+  if (!key) return { ok: false, error: L("缺少 key（参数名）"), code: 'bad_request' };
   const raw = input?.value === undefined || input?.value === null ? '' : String(input.value);
-  if (raw === '') return { ok: false, error: '缺少 value', code: 'bad_request' };
+  if (raw === '') return { ok: false, error: L("缺少 value"), code: 'bad_request' };
   const run = await runRouterCommand(cfg, ['--router-plan', key, raw, '--json']);
   if (!run.ok) {
     const error = run.data?.error;
     return {
       ok: false,
-      error: error?.message || run.error || '预检失败',
+      error: error?.message || run.error || L("预检失败"),
       code: run.code || error?.code || 'command_failed',
       hint: run.hint || error?.hint || null,
       key,
@@ -160,7 +161,7 @@ export async function planRouterKnob(cfg, input) {
     ok: true,
     plan: {
       key: run.data?.key,
-      label: run.data?.label,
+      label: typeof run.data?.label === 'string' ? L(run.data.label) : run.data?.label,
       old: run.data?.old ?? null,
       new: run.data?.new ?? null,
       changed: run.data?.changed === true,
@@ -173,8 +174,8 @@ export async function planRouterKnob(cfg, input) {
     batSha256: sha,
     elapsedMs: run.elapsedMs,
     hint: run.data?.changed === true
-      ? '预检通过（没有写任何文件）。确认写入后必须重启 Router 才生效。'
-      : '预检通过，但当前值就是这个，写入不会有变化。',
+      ? L("预检通过（没有写任何文件）。确认写入后必须重启 Router 才生效。")
+      : L("预检通过，但当前值就是这个，写入不会有变化。"),
   };
 }
 
@@ -186,18 +187,18 @@ export async function planRouterKnob(cfg, input) {
 export async function applyRouterKnob(cfg, input) {
   const key = String(input?.key || '').trim();
   const confirm = input?.confirm && typeof input.confirm === 'object' ? input.confirm : {};
-  if (!key) return { ok: false, error: '缺少 key（参数名）', code: 'bad_request' };
+  if (!key) return { ok: false, error: L("缺少 key（参数名）"), code: 'bad_request' };
   const raw = input?.value === undefined || input?.value === null ? '' : String(input.value);
-  if (raw === '') return { ok: false, error: '缺少 value', code: 'bad_request' };
+  if (raw === '') return { ok: false, error: L("缺少 value"), code: 'bad_request' };
   if (!confirm.token) {
-    return { ok: false, error: '缺少一次性确认令牌：请先调「预检」再确认写入', code: 'token_required' };
+    return { ok: false, error: L("缺少一次性确认令牌：请先调「预检」再确认写入"), code: 'token_required' };
   }
   if (!Number.isFinite(Number(confirm.expiresAt)) || Date.now() > Number(confirm.expiresAt)) {
-    return { ok: false, error: '确认令牌已过期（5 分钟）：请重新预检', code: 'token_expired' };
+    return { ok: false, error: L("确认令牌已过期（5 分钟）：请重新预检"), code: 'token_expired' };
   }
   const sha = sha256File(routerBatPathFor(cfg));
   if (!sha || sha !== String(confirm.sha || '')) {
-    return { ok: false, error: 'models-config.bat 在预检之后被改动过：请重新预检', code: 'file_changed' };
+    return { ok: false, error: L("models-config.bat 在预检之后被改动过：请重新预检"), code: 'file_changed' };
   }
   // 预检令牌里的 value 是启动器解析后的 new（int 或枚举字符串）；调用方可能传
   // "1800"（字符串）也可能传 1800（数字），两种都要能对上。
@@ -208,7 +209,7 @@ export async function applyRouterKnob(cfg, input) {
     candidates.push(tokenFor({ key, value: asNumber, sha, expiresAt }));
   }
   if (!candidates.includes(String(confirm.token))) {
-    return { ok: false, error: '确认令牌与本次请求不匹配：请重新预检', code: 'token_mismatch' };
+    return { ok: false, error: L("确认令牌与本次请求不匹配：请重新预检"), code: 'token_mismatch' };
   }
 
   const run = await runRouterCommand(cfg, ['--router-set', key, raw, '--json', '--yes']);
@@ -216,7 +217,7 @@ export async function applyRouterKnob(cfg, input) {
     const error = run.data?.error;
     return {
       ok: false,
-      error: error?.message || run.error || '写入失败',
+      error: error?.message || run.error || L("写入失败"),
       code: run.code || error?.code || 'command_failed',
       hint: run.hint || error?.hint || null,
       data: run.data,
@@ -237,7 +238,7 @@ export async function applyRouterKnob(cfg, input) {
     elapsedMs: run.elapsedMs,
     warnings: Array.isArray(run.data?.warnings) ? run.data.warnings : [],
     hint: wrote
-      ? '已写入 models-config.bat（旧文件已备份）。必须重启 Router 才生效：停止 8082 后用 models-config.bat 重新启动。'
-      : (run.data?.note || '文件内容未变（值本来就一致），没有写盘。'),
+      ? L("已写入 models-config.bat（旧文件已备份）。必须重启 Router 才生效：停止 8082 后用 models-config.bat 重新启动。")
+      : (run.data?.note || L("文件内容未变（值本来就一致），没有写盘。")),
   };
 }

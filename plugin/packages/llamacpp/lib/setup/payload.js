@@ -21,6 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnCapture } from '../procs.js';
 import { resolvePython } from '../launcher.js';
+import { L } from '../msg.js';
 
 export const DEFAULT_SKILL_ROOT = path.resolve(fileURLToPath(new URL('../../skill/', import.meta.url)));
 export const PAYLOAD_RECORD = '.payload.json';
@@ -103,7 +104,7 @@ function readPayloadRecord(launcherDir) {
  */
 export function planPayloadInstall({ launcherRoot, skillRoot = DEFAULT_SKILL_ROOT }) {
   if (!launcherRoot) {
-    return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    return { ok: false, code: 'launcher_root_missing', error: L("没有配置部署目录（launcherRoot）") };
   }
   const launcherDir = path.join(launcherRoot, 'launcher');
   const { record, corrupt } = readPayloadRecord(launcherDir);
@@ -146,7 +147,7 @@ export function planPayloadInstall({ launcherRoot, skillRoot = DEFAULT_SKILL_ROO
   if (missingSource.length) {
     return {
       ok: false, code: 'payload_source_missing',
-      error: `技能载荷不完整，缺少源文件：${missingSource.join(', ')}`,
+      error: L("技能载荷不完整，缺少源文件：{0}", [missingSource.join(', ')]),
       missingSource, entries,
     };
   }
@@ -210,9 +211,9 @@ export function installPayload(options) {
       ok: false,
       code: 'payload_conflict',
       applied: false,
-      error: `${plan.conflicts.length} 个载荷文件在安装后被修改过，拒绝静默覆盖：`
+      error: L("{0} 个载荷文件在安装后被修改过，拒绝静默覆盖：", [plan.conflicts.length])
         + plan.conflicts.map((entry) => entry.name).join(', '),
-      hint: '确认要覆盖时传 force: true（会先把当前文件备份到 launcher/backup/payload-*）。',
+      hint: L("确认要覆盖时传 force: true（会先把当前文件备份到 launcher/backup/payload-*）。"),
       conflicts: plan.conflicts,
       plan,
     };
@@ -298,12 +299,12 @@ function capabilitiesFor(flags, mapping) {
  */
 export async function probeLauncherContract(options = {}) {
   const { launcherRoot, pythonPath = '', run = spawnCapture, timeoutMs = 20000 } = options;
-  if (!launcherRoot) return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录' };
+  if (!launcherRoot) return { ok: false, code: 'launcher_root_missing', error: L("没有配置部署目录") };
   const launcherDir = path.join(launcherRoot, 'launcher');
   const hub = path.join(launcherDir, 'llama_hub.py');
   const updater = path.join(launcherDir, 'update_launchers.py');
   if (!fs.existsSync(hub)) {
-    return { ok: false, code: 'payload_missing', error: `未安装启动器载荷：找不到 ${hub}`, hint: '先执行 install-payload。' };
+    return { ok: false, code: 'payload_missing', error: L("未安装启动器载荷：找不到 {0}", [hub]), hint: L("先执行 install-payload。") };
   }
   const python = resolvePython({ root: launcherRoot, pythonPath });
   const [hubHelp, updaterHelp] = await Promise.all([
@@ -329,7 +330,7 @@ export async function probeLauncherContract(options = {}) {
     compatible: !old,
     routerKnobs: capabilities.routerParams === true,
     hint: old
-      ? `启动器载荷过旧或不兼容：缺少 ${missing.map((name) => HUB_CAPABILITY_FLAGS[name]).join(', ')}。请升级载荷（install-payload）。`
-      : (capabilities.routerParams ? null : '当前载荷不支持 Router 级参数（缺少 --router-params）；其余参数接口可用。'),
+      ? L("启动器载荷过旧或不兼容：缺少 {0}。请升级载荷（install-payload）。", [missing.map((name) => HUB_CAPABILITY_FLAGS[name]).join(', ')])
+      : (capabilities.routerParams ? null : L("当前载荷不支持 Router 级参数（缺少 --router-params）；其余参数接口可用。")),
   };
 }

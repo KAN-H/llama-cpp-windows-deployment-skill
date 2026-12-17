@@ -12,6 +12,7 @@ import { httpGetJson, tcpProbe } from '../probe.js';
 import { scanModels } from './models.js';
 import { PAYLOAD_RECORD } from './payload.js';
 import { resolveManagedIniPath } from './router.js';
+import { L } from '../msg.js';
 
 export function readChatDir(launcherRoot) {
   const registry = path.join(launcherRoot, 'launcher', 'launcher-models.json');
@@ -68,7 +69,7 @@ export async function collectSetupState(options) {
     probePort = tcpProbe, getJson = httpGetJson, probeContract, timeoutMs = 1500,
   } = options;
   if (!launcherRoot) {
-    return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    return { ok: false, code: 'launcher_root_missing', error: L("没有配置部署目录（launcherRoot）") };
   }
   const chatDir = explicitChatDir || readChatDir(launcherRoot);
   const exe = path.join(launcherRoot, 'llama-server.exe');
@@ -132,11 +133,11 @@ export async function collectSetupState(options) {
 
   const payloadDone = payload.installed && payload.contract?.compatible !== false;
   const steps = [
-    { id: 'binary', title: '安装 llama.cpp', done: binary.exists },
-    { id: 'payload', title: '安装启动器载荷', done: payloadDone },
-    { id: 'model', title: '导入 GGUF 模型并生成配置', done: healthyModel && payload.installed && iniExists },
-    { id: 'router', title: '启动 Router 并通过 /health', done: listening && healthy },
-    { id: 'smoke', title: '完成一次真实推理', done: smokeDone },
+    { id: 'binary', title: L("安装 llama.cpp"), done: binary.exists },
+    { id: 'payload', title: L("安装启动器载荷"), done: payloadDone },
+    { id: 'model', title: L("导入 GGUF 模型并生成配置"), done: healthyModel && payload.installed && iniExists },
+    { id: 'router', title: L("启动 Router 并通过 /health"), done: listening && healthy },
+    { id: 'smoke', title: L("完成一次真实推理"), done: smokeDone },
   ];
   let nextStep = 'ready';
   if (!binary.exists) nextStep = 'install-llamacpp';
@@ -151,7 +152,7 @@ export async function collectSetupState(options) {
 
   const warnings = [];
   if (payload.contract?.old) {
-    warnings.push({ code: 'launcher_contract_old', message: payload.contract.hint || '启动器载荷过旧，请升级载荷' });
+    warnings.push({ code: 'launcher_contract_old', message: payload.contract.hint || L("启动器载荷过旧，请升级载荷") });
   }
   for (const model of models.models) {
     for (const item of model.issues) warnings.push({ model: model.name, code: item.code, message: item.message, hint: item.hint || null });
@@ -159,8 +160,8 @@ export async function collectSetupState(options) {
   if (listening && !healthy) {
     warnings.push({
       code: 'router_port_busy',
-      message: `Router 端口 ${port} 被占用，但 /health 不是 ok`,
-      hint: '若是其他程序占用该端口，请关闭它或在配置里改端口；若是尚未就绪的 Router，请稍后刷新。',
+      message: L("Router 端口 {0} 被占用，但 /health 不是 ok", [port]),
+      hint: L("若是其他程序占用该端口，请关闭它或在配置里改端口；若是尚未就绪的 Router，请稍后刷新。"),
     });
   }
 
