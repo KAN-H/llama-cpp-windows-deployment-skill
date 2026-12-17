@@ -16,11 +16,10 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
 - **服务端 i18n 门禁**：`lib/server-i18n.test.js` —— 扫描 `lib/`+`core/` 的 CJK 字面量必须走 `L()` 或在
   模块级标签表内；每条消息必须有英文条目且英文不含 CJK；`L()` / `localizeDeep` / 作业语言 / HTTP 头行为测试。
 - **DSH 0.3.0-rc.3 真机验收记录**（干净 Windows 11 VM：Node `^24.22.3 || >=26.13.1`、`pnpm` 在 PATH）。
-- **三包发布 npm 0.1.0（2026-12-16）**：`@kan-h/dsh-llamacpp`、`@kan-h/dsh-local-llm-shim`、`@kan-h/dsh-llamacpp-suite`。
-  **注意：0.1.0 早于本版 2026-12-17 的服务端英文文案与 README 刷新**，这些改动需随下一次 npm 发布（计划 0.1.1）才在 npm 渠道可用；
-  此前请从源码检出/tarball 安装。
+- **三包发布 npm 0.1.1（2026-12-17）**：`@kan-h/dsh-llamacpp`、`@kan-h/dsh-local-llm-shim`、`@kan-h/dsh-llamacpp-suite`
+  —— 随本版发布完整英文界面（服务端文案）与 README 刷新；上一版 0.1.0 发布于 2026-12-16（初始发布，不含服务端英文文案）。
 - **README 界面截图与动图**：`plugin/media/screenshots/`（7 张干净 VM 实拍 + `wizard-flow.gif` / `dsh-flow.gif`）；
-  `plugin/README(.zh)`、根 README 新增功能亮点 / 近期更新 / 已知边界，安装规范收敛为一条 npm 命令优先并标注 0.1.0 版本时点。
+  `plugin/README(.zh)`、根 README 新增功能亮点 / 近期更新 / 已知边界，安装规范收敛为一条 npm 命令优先并注明当前版本 0.1.1。
 
 ### Fixed
 - 推理冒烟只接受回环 http 且无凭据的 `routerBase`，Router API key 不再可能被发往任意 URL。
@@ -34,6 +33,7 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
   （修复新装后立即误报「参数还没生效：ini 未重建」）。
 
 ### Changed
+- 三个 npm 包版本 `0.1.0` → `0.1.1`（`@kan-h/dsh-llamacpp`、`@kan-h/dsh-local-llm-shim`、`@kan-h/dsh-llamacpp-suite`），按 llamacpp → shim → suite 顺序发布。
 - `client.js`：API 请求携带 `x-llamacpp-lang`；语言切换时清空上次命令结果并刷新全部数据、重挂载视图。
 - `SKILL.md` 版本升至 v3.17.5；`plugin/DEVELOPING(.zh)` 增补服务端 i18n 架构与门禁说明。
 - `plugin/.dev-notes/reviews/2026-12-16-v1-release-review.md` 记录独立代码复核逐条处置（评测材料，不随包）。

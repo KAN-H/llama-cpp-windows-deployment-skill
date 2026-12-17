@@ -9,7 +9,8 @@ standalone Web UI that runs without DSH.
 ## Status
 
 v1 feature-complete, acceptance-verified (T01–T20) and published on npm as
-`0.1.0` — @kan-h/dsh-llamacpp, @kan-h/dsh-local-llm-shim, @kan-h/dsh-llamacpp-suite
+`0.1.1` (2026-12-17; initial `0.1.0` 2026-12-16) — @kan-h/dsh-llamacpp,
+@kan-h/dsh-local-llm-shim, @kan-h/dsh-llamacpp-suite
 (see `../../.dev-notes/2026-12-12-dsh-llamacpp-suite/tickets.md`). The first-run
 setup wizard (T11–T15) covers environment detection, prebuilt llama.cpp
 download as a persisted job (or source build / import of an existing
@@ -18,9 +19,8 @@ GGUF model import, `apply-update` config generation, managed Router start and
 a real inference smoke test. Profile append (`cordis.patch.yml`) is available
 as an append-only dry-run/apply step.
 
-The panel UI is **fully bilingual** (T07 + 2026-12-17 server localization; the
-npm `0.1.0` package predates the 2026-12-17 server-message work — use a source
-tarball until the next npm release):
+The panel UI is **fully bilingual** (T07 + 2026-12-17 server localization,
+shipped in npm `0.1.1`):
 `clients/panel/locales/{zh,en}.json` hold the 679 panel keys (fetched through
 `GET /api/dsh-llamacpp/setup/i18n/:lang`); every server-produced message the
 panel renders — errors, warnings, freshness reasons, exit-code verdicts, job
@@ -58,8 +58,7 @@ the loaded body). In a DSH web profile the skill appears in the session skill
 catalog (the `/` menu) and the panel appears under the "本地模型" panel entry.
 Hosts without a `skills` service still load the panel.
 
-Install into an isolated or real DSH profile (published on npm as 0.1.0, which
-predates the 2026-12-17 server localization — pack a source tarball for those):
+Install into an isolated or real DSH profile (published on npm as 0.1.1):
 
 ```sh
 # one command brings panel + shim + bundled skill
@@ -72,8 +71,8 @@ install scripts) and install the tarballs:
 
 ```sh
 node tools/pack-release.mjs --out dist/release
-dsh plugin --profile web add file:<path>/kan-h-dsh-llamacpp-0.1.0.tgz
-dsh plugin --profile web add file:<path>/kan-h-dsh-local-llm-shim-0.1.0.tgz
+dsh plugin --profile web add file:<path>/kan-h-dsh-llamacpp-0.1.1.tgz
+dsh plugin --profile web add file:<path>/kan-h-dsh-local-llm-shim-0.1.1.tgz
 ```
 
 `dsh plugin --profile web add` initializes the profile when needed, adds the
@@ -92,7 +91,7 @@ forwards to pnpm.
 | Dimension | Current value | Source |
 | --- | --- | --- |
 | `skillVersion` | v3.17.5 | root `SKILL.md` header |
-| `suiteVersion` | 0.1.0 (each of the three packages versions independently) | `packages/*/package.json` |
+| `suiteVersion` | 0.1.1 (each of the three packages versions independently) | `packages/*/package.json` |
 | `payloadVersion` | hash of the shipped loader files (`.payload.json` records it at install time) | `lib/setup/payload.js` |
 | `launcherContract` | probed by `llama_hub.py --help` (`--param-plan`, `--router-params`, ...) | `lib/router-knobs.js` |
 | `llamaBuild` | from `llama-server.exe --version` / `/props build_info` | install record, metrics `build` |

@@ -63,15 +63,15 @@
 dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
 ```
 
-> **npm 提示：** npm 上的 `0.1.0`（2026-12-16 发布）早于 2026-12-17 的完整英文界面（服务端文案）
-> 与 README 刷新；在下一个 npm 版本发布前，如需这些改动请用下面的源码检出 / tarball 安装方式。
+> **npm：** `0.1.1`（2026-12-17 发布）为当前版本，包含完整英文界面（服务端文案）与本 README 刷新；
+> `0.1.0`（2026-12-16）为初始版本。
 
 从源码检出安装（或想直接装 tarball 而不走 registry）：
 
 ```sh
 node tools/pack-release.mjs --out dist/release
-dsh plugin --profile web add file:<abs-path>/kan-h-dsh-llamacpp-0.1.0.tgz
-dsh plugin --profile web add file:<abs-path>/kan-h-dsh-local-llm-shim-0.1.0.tgz
+dsh plugin --profile web add file:<abs-path>/kan-h-dsh-llamacpp-0.1.1.tgz
+dsh plugin --profile web add file:<abs-path>/kan-h-dsh-local-llm-shim-0.1.1.tgz
 ```
 
 `dsh plugin --profile <name> add ...` 会在需要时初始化 profile，把包加入
@@ -149,7 +149,9 @@ node packages/llamacpp/bin/serve.mjs --root <launcherRoot> --port 8099 \
   新装后新鲜度按内容判定；IPv6 `::1` 健康 URL 加方括号；菜单启动包装保持纯 ASCII、路径走环境变量
   （非 ASCII 部署路径可用）。
 - **DSH 0.3.0-rc.3 在干净 Windows 11 VM 上验收**（Node `^24.22.3 || >=26.13.1`，`PATH` 有 `pnpm`）。
-- **已发布 npm（0.1.0）**：`@kan-h/dsh-llamacpp`、`@kan-h/dsh-local-llm-shim`、`@kan-h/dsh-llamacpp-suite`。
+- **已发布 npm（0.1.1，2026-12-17）**：`@kan-h/dsh-llamacpp`、`@kan-h/dsh-local-llm-shim`、
+  `@kan-h/dsh-llamacpp-suite` —— 首个包含完整英文界面（服务端文案）与本 README 刷新的 npm 版本；
+  `0.1.0`（2026-12-16）为初始版本。
 - 本 README 的截图与 GIF 来自干净 VM 的验收录屏（`media/screenshots/`）。
 
 ## 管理功能

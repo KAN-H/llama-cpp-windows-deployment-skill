@@ -175,7 +175,7 @@ router-knob help) is shown as returned — that is a documented boundary.
 1. `node tools/pack-release.mjs --out <tmp>/release`
 2. Use an isolated `DSH_HOME` and an empty `USERPROFILE` (or empty cwd) so
    personal skills do not mask the bundled provider.
-3. `dsh plugin --profile web add file:<tmp>/release/kan-h-dsh-llamacpp-0.1.0.tgz`
+3. `dsh plugin --profile web add file:<tmp>/release/kan-h-dsh-llamacpp-0.1.1.tgz`
    (and the shim tarball if testing the shim; do not run the shim on a port
    already owned by a live private instance).
 4. `dsh --profile web --dump-config` shows both rows.
@@ -194,7 +194,7 @@ router-knob help) is shown as returned — that is a documented boundary.
 5. Publish `@kan-h/dsh-llamacpp` and `@kan-h/dsh-local-llm-shim` first, then
    `@kan-h/dsh-llamacpp-suite`. Until the two leaf packages are public, the
    suite tarball cannot be installed offline (pnpm tries the registry for the
-   `0.1.0` specs); install the two leaf tarballs directly instead.
+   pinned specs); install the two leaf tarballs directly instead.
 
 ## Known boundaries
 
@@ -203,6 +203,6 @@ router-knob help) is shown as returned — that is a documented boundary.
   plugin UI strings and plugin-generated messages are bilingual (see UI / i18n).
 - `*.test.js` files under `lib/` and `core/` are included in the packed
   tarball because the `files` whitelist lists whole directories.
-- The three plugin packages are published on npm as `@kan-h/*@0.1.0`
-  (2026-12-16); the skill itself is still distributed by Git checkout and
+- The three plugin packages are published on npm as `@kan-h/*@0.1.1`
+  (2026-12-17; initial `0.1.0` 2026-12-16); the skill itself is still distributed by Git checkout and
   bundled inside `@kan-h/dsh-llamacpp` under `skill/`.

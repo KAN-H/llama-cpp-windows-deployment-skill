@@ -64,7 +64,7 @@ The same skill ships three ways from one core:
 | **Standalone Web UI** | `node plugin/packages/llamacpp/bin/serve.mjs --root <launcherRoot> --allow-writes --allow-launch` |
 | **Skill only** | copy the root payload (`SKILL.md`, `references/`, `scripts/`, …) into your agent’s skills directory as `llama-cpp-windows-deployment` |
 
-> npm `0.1.0` (2026-12-16) predates the 2026-12-17 complete English UI and README refresh; use the source-checkout/tarball install in [plugin/README.md](./plugin/README.md) until the next npm release.
+> npm `0.1.1` (2026-12-17) is the current release and includes the complete English UI (server messages) and this README refresh; `0.1.0` (2026-12-16) was the initial release.
 
 **What the panel gives you:** a from-zero wizard (environment check → download/verify the latest llama.cpp Windows release or build CUDA from source → launcher payload → import GGUF → generate config → start Router → real inference test), Router model load/switch/wake/unload without restarting the port, safe parameter tuning (preview → one-time token → backup → rebuild → automatic rollback), an ops console (diagnose / audit / ini diff / draft audit / preview / apply), durable jobs with logs and cancel, metrics with A/B compare, and a fully bilingual **中文 / English** UI. Recent updates: complete English localization of server messages, post-review hardening (`--accept-new` action, content-hash freshness, loopback-only smoke, IPv6, ASCII-safe launch wrapper), and DSH 0.3.0-rc.3 acceptance on a clean Windows 11 VM.
 

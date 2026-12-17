@@ -1,6 +1,6 @@
 {
   "name": "@kan-h/dsh-llamacpp-suite",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "One install that brings the llama.cpp panel, the local model router bridge and the deployment skill into DSH.",
   "type": "module",
   "files": [

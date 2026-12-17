@@ -1,6 +1,6 @@
 {
   "name": "@kan-h/dsh-local-llm-shim",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Exposes the local llama.cpp router as one stable OpenAI-compatible endpoint so a client can keep a single static model id while the loaded model changes underneath.",
   "type": "module",
   "main": "index.js",

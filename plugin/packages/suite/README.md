@@ -10,7 +10,7 @@ Install after publishing (or from the packed tarballs):
 ```sh
 dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
 node tools/pack-release.mjs --out dist/release   # creates the three tarballs
-dsh plugin --profile web add file:<path>/kan-h-dsh-llamacpp-suite-0.1.0.tgz
+dsh plugin --profile web add file:<path>/kan-h-dsh-llamacpp-suite-0.1.1.tgz
 ```
 
 The suite tarball's dependencies are versioned packages, so an offline
