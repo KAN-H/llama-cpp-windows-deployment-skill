@@ -13,6 +13,31 @@ of use, from one core:
 
 The same skill works **without** DSH or this plugin: see [standalone skill](#3-standalone-skill).
 
+## Feature highlights
+
+- **From-zero setup wizard** — environment check (GPU/driver, VC++ runtime, disk, ports) → install the latest
+  llama.cpp Windows release (size + sha256 verified, optional GitHub mirror) or build from source (CUDA, VS 2022 +
+  CMake + Ninja) or import an existing `llama-server.exe` → install the launcher payload (contract probe, backup,
+  idempotent) → import GGUF models (shards, `mmproj`, MTP drafts validated) → generate `models-config.ini` →
+  start the Router → run a real inference smoke test.
+- **Router model management** — load / switch / wake / unload models without restarting the port; knows
+  `sleeping` vs `unloaded`; wakes with one minimal request; stops only a process that passes all four ownership
+  checks (name, exe path, `--port`, listening).
+- **Parameters that cannot half-apply** — preview (never writes) → one-time token → write with backup → rebuild →
+  automatic rollback (with forensic copy) on failure; red-line double-confirm; `apply --accept-new` second-click
+  action; refresh-staleness is detected by content hash (`.last-apply.json`), not mtime alone.
+- **Ops console** — diagnose, VRAM/parameter audit, ini diff, MTP draft audit, update preview (`--check`) and
+  apply, launcher menu window, raw CLI output in collapsible sections.
+- **Durable jobs** — persisted queue (`download-llamacpp`, `build-llamacpp`, `install-payload`, `apply-update`)
+  with logs, cancel (process-tree kill) and restart recovery (`running` → `failed(interrupted)`).
+- **Metrics & A/B compare** — Prometheus `/metrics` + `/props` + `/v1/models` live probe, response timings,
+  VRAM and Windows commit, canonical `paramsHash`, JSONL store (200/model, ≤20 MB) and comparison API.
+- **Fully bilingual UI** — 中文 / English (follow system, Chinese fallback). Both the panel dictionary and every
+  server-side message the panel renders (errors, warnings, reasons, verdicts, capability tables, launcher
+  parameter labels) are localized per request; switching language live refreshes the current view.
+- **Three ways to use, one core** — DSH plugin (panel + shim + bundled skill in the session catalog), standalone
+  Web UI (loopback + one-time token), or the plain skill payload.
+
 ## Screenshots
 
 Captured in a clean Windows 11 VM during the v1 acceptance run (empty machine, self-provided GGUF, CPU build):
@@ -41,6 +66,10 @@ Install into a DSH profile (use an isolated `DSH_HOME` if you want a sandbox):
 # one command brings panel + shim + bundled skill (published on npm)
 dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
 ```
+
+> **npm note:** `0.1.0` (published 2026-12-16) predates the 2026-12-17 complete English UI
+> (server-side messages) and the README refresh. Until the next npm release ships them, use
+> the source checkout / tarball install below to get those changes.
 
 From a source checkout (or to install the tarballs instead of the registry):
 
@@ -134,6 +163,23 @@ automation around it.
 Job outputs, records and logs live under `<userDataDir>` (default
 `<launcherRoot>/.llamacpp-panel`, override with `--data-dir`).
 
+## Recent updates
+
+- **Complete English UI (2026-12-17).** Server-produced messages — errors, warnings, freshness reasons,
+  exit-code verdicts, capability tables, job progress and the launcher's tunable parameter labels — are now
+  localized through `lib/msg.js` + `lib/server-en.json` (455 entries) and the `x-llamacpp-lang` request header.
+  Switching language no longer leaves Chinese text in the panel; a source scan test fails on any untranslated
+  server message.
+- **Release hardening after independent code review.** Smoke test only accepts loopback `routerBase` (the Router
+  API key can never be sent elsewhere); `downloadToFile` propagates write errors through `pipeline` instead of
+  crashing; the Ops view gained the confirmation-gated **Accept new models and apply (`--accept-new`)** action;
+  `update_launchers.py` writes `launcher/backup/.last-apply.json` so freshness is content-based after a fresh
+  apply; IPv6 `::1` hosts are bracketed in health URLs; the menu-launch wrapper stays pure ASCII and passes paths
+  through environment variables (non-ASCII deployment paths work).
+- **DSH 0.3.0-rc.3 acceptance on a clean Windows 11 VM** (Node `^24.22.3 || >=26.13.1`, `pnpm` on `PATH`).
+- **Published on npm (0.1.0):** `@kan-h/dsh-llamacpp`, `@kan-h/dsh-local-llm-shim`, `@kan-h/dsh-llamacpp-suite`.
+- **Screenshots and GIFs** in this README come from the clean-VM acceptance recording (`media/screenshots/`).
+
 ## Management surface
 
 - 9 panel views: Overview, Setup, Services, Models, Parameters, Ops, Docs, Logs,
@@ -147,8 +193,18 @@ Job outputs, records and logs live under `<userDataDir>` (default
 - Metrics: Prometheus `/metrics` parser, `/props`, `/v1/models` status,
   response `timings`, canonical `paramsHash`, JSONL store (200/model, ≤20 MB,
   cumulative rollup), comparison API (`/metrics/compare`).
-- Bilingual UI (zh/en, system language, Chinese fallback) driven by
-  `clients/panel/locales/{zh,en}.json` (679 stable keys).
+- Bilingual UI: panel dictionary in `clients/panel/locales/{zh,en}.json`
+  (679 keys) + server message catalog `lib/server-en.json` (455 entries).
+
+## Known boundaries
+
+- Text emitted by the **launcher CLI itself** (raw command output in Ops, launcher log files, `MODELS.md` / docs
+  content) and launcher-authored data (model notes in `preset-overrides.json`, menu item labels in the launcher
+  registry, router-knob help) stay in the language the launcher wrote them in — they are data/content, not plugin
+  UI strings. Everything the plugin renders around them is bilingual.
+- Router-level parameter editing (`--router-params/--router-plan/--router-set`) requires a launcher payload that
+  implements those flags; with the public payload the panel shows the incompatibility notice and per-model
+  parameters keep working.
 
 ## Documentation
 

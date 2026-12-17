@@ -16,10 +16,11 @@ plugin/
     llamacpp/                  @kan-h/dsh-llamacpp — plugin + standalone server
       index.js                 DSH extension: tools, routes, bundled skill provider
       client.js                panel UI (React via host; fetch only)
-      clients/panel/locales/   zh.json / en.json (679 keys, 1:1)
+      clients/panel/locales/   zh.json / en.json (679 panel keys, 1:1)
       core/                    core.js, jobs/{runner,store}.js, routes/{registry,dispatch,match,guards}.js,
                                adapters/{dsh,standalone,static}.js
-      lib/                     setup/*, metrics/*, launcher/hub/router helpers, i18n.js, skill-provider.js
+      lib/                     setup/*, metrics/*, launcher/hub/router helpers, i18n.js, msg.js,
+                               server-en.json (455 server message translations), skill-provider.js
       bin/serve.mjs            standalone entry
       skill/                   vendored copy of the public skill payload (byte-identical)
       README.md PRIVACY.md
@@ -40,7 +41,7 @@ Run from `plugin/` unless noted:
 
 ```sh
 node tools/check-workspace.mjs        # workspace invariants + W010/W012 gates
-node tools/cleanroom-smoke.mjs        # 36 packaging/clean-room checks
+node tools/cleanroom-smoke.mjs        # 37 packaging/clean-room checks
 pnpm -r test                          # all package test suites
 pnpm test                             # check-workspace + all package suites
 node tools/pack-release.mjs --out <dir>
@@ -90,6 +91,11 @@ as a file path): `node --test (Get-ChildItem lib\metrics\*.test.js).FullName`.
 - **i18n scan** (`packages/llamacpp/i18n.test.js`): `client.js` must contain
   no bare CJK string literals, zh/en dictionaries must have identical key sets
   all referenced by `client.js`, and English values must not contain CJK.
+- **Server i18n scan** (`packages/llamacpp/lib/server-i18n.test.js`): every CJK
+  string literal in `lib/` + `core/` must be wrapped in `L()` or live in a
+  module-level label table; every such message must have an English entry in
+  `lib/server-en.json`; English entries must not contain CJK; the HTTP boundary
+  must honour `x-llamacpp-lang` / `?lang=`.
 - **No install scripts** in publishable packages; `workspace:*` is only in
   `suite`, rewritten by `pack-release.mjs`.
 
@@ -148,9 +154,21 @@ The panel is one `client.js` module using the host React and the plugin's
 HTTP API only. Text uses `t('kNNN')`; add keys to both dictionaries (never
 renumber existing keys). `tools/extract-i18n.mjs` can scan for bare CJK
 literals (`node tools/extract-i18n.mjs <file>`); `--rewrite --out` is a
-one-off migration helper. Backend-provided descriptive data (capabilities
-notes, probe warnings, model notes, logs/docs) is shown as returned and is not
-translated in the client — this is a known boundary.
+one-off migration helper.
+
+Server-side messages use `L()` from `lib/msg.js`: the Chinese source text is
+the catalog key (with `{0}` placeholders) and `lib/server-en.json` holds the
+English translation. `L()` reads the request language from an
+`AsyncLocalStorage` scope set once in `core/routes/dispatch.js` from the
+`x-llamacpp-lang` header (or `?lang=`); the client sends the current UI
+language on every API call and re-fetches after a live language switch. Job
+handlers run in the language captured when the job was submitted. Add a new
+message by wrapping the literal with `L("...")` and adding the same key to
+`server-en.json`; `lib/server-i18n.test.js` fails until both exist. Module-level
+label tables (`capabilities.js`, `TARGET_META`, `READ_ACTIONS`, `PORT_META`)
+stay Chinese strings and are localized per request with `localizeDeep()` /
+`L(meta.label)`. Launcher-owned data (CLI stdout, model notes, menu labels,
+router-knob help) is shown as returned — that is a documented boundary.
 
 ## Manual DSH verification
 
@@ -180,7 +198,9 @@ translated in the client — this is a known boundary.
 
 ## Known boundaries
 
-- Server-supplied display strings are not localized (see UI / i18n).
+- Launcher-owned output (CLI stdout, launcher logs, docs content, model notes,
+  registry menu labels, router-knob help) stays in the launcher's language;
+  plugin UI strings and plugin-generated messages are bilingual (see UI / i18n).
 - `*.test.js` files under `lib/` and `core/` are included in the packed
   tarball because the `files` whitelist lists whole directories.
 - The three plugin packages are published on npm as `@kan-h/*@0.1.0`

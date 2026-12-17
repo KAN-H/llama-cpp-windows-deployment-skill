@@ -15,10 +15,11 @@ plugin/
     llamacpp/                  @kan-h/dsh-llamacpp — 插件 + 独立服务
       index.js                 DSH 扩展：工具、路由、内置技能 provider
       client.js                面板 UI（宿主 React；只发 fetch）
-      clients/panel/locales/   zh.json / en.json（679 键，一一对应）
+      clients/panel/locales/   zh.json / en.json（679 个面板键，一一对应）
       core/                    core.js、jobs/{runner,store}.js、routes/{registry,dispatch,match,guards}.js、
                                adapters/{dsh,standalone,static}.js
-      lib/                     setup/*、metrics/*、launcher/hub/router 辅助、i18n.js、skill-provider.js
+      lib/                     setup/*、metrics/*、launcher/hub/router 辅助、i18n.js、msg.js、
+                               server-en.json（455 条服务端文案翻译）、skill-provider.js
       bin/serve.mjs            独立入口
       skill/                   公共技能载荷的随包副本（逐字节一致）
       README.md PRIVACY.md
@@ -39,7 +40,7 @@ plugin/
 
 ```sh
 node tools/check-workspace.mjs        # 工作区不变量 + W010/W012 门禁
-node tools/cleanroom-smoke.mjs        # 36 项打包/净室检查
+node tools/cleanroom-smoke.mjs        # 37 项打包/净室检查
 pnpm -r test                          # 全部包测试
 pnpm test                             # check-workspace + 全部包测试
 node tools/pack-release.mjs --out <dir>
@@ -79,6 +80,9 @@ node tools/pack-release.mjs --out <dir>
   也是单独安装技能的来源。
 - **i18n 扫描**（`packages/llamacpp/i18n.test.js`）：`client.js` 不得出现裸 CJK 字符串字面量；
   zh/en 词典键集合一致且全部被 `client.js` 引用；英文值不得含 CJK。
+- **服务端 i18n 扫描**（`packages/llamacpp/lib/server-i18n.test.js`）：`lib/` + `core/` 中每个 CJK 字符串
+  字面量必须包在 `L()` 里或位于模块级标签表中；每条消息必须在 `lib/server-en.json` 有英文条目；
+  英文条目不得含 CJK；HTTP 边界必须识别 `x-llamacpp-lang` / `?lang=`。
 - 可发布包**无安装脚本**；`workspace:*` 只出现在 `suite`，由 `pack-release.mjs` 展开。
 
 ## 扩展方法
@@ -122,7 +126,15 @@ node tools/pack-release.mjs --out <dir>
 面板是单个 `client.js` 模块，仅使用宿主 React 与插件 HTTP API。文案全部走 `t('kNNN')`；
 新键要同时加入中英词典（不要重排已有键）。`tools/extract-i18n.mjs` 可扫描裸 CJK 字面量
 （`node tools/extract-i18n.mjs <file>`）；`--rewrite --out` 是一次性迁移辅助。
-后端返回的展示数据（能力说明、探针警告、模型备注、日志/文档）按原样显示，不在客户端翻译 —— 已知边界。
+
+服务端文案走 `lib/msg.js` 的 `L()`：中文源文即词典键（占位符 `{0}`），英文译文在
+`lib/server-en.json`。`L()` 从 `AsyncLocalStorage` 作用域读取请求语言，该作用域只在
+`core/routes/dispatch.js` 设置一次（来自 `x-llamacpp-lang` 请求头或 `?lang=`）；客户端每次 API
+调用都带上当前 UI 语言，切换语言后会重新拉取数据。作业处理函数按提交作业时的语言运行。新增
+文案时用 `L("...")` 包住字面量并把同样的键加入 `server-en.json`，`lib/server-i18n.test.js`
+会在两者不齐时失败。模块级标签表（`capabilities.js`、`TARGET_META`、`READ_ACTIONS`、`PORT_META`）
+保留中文字符串，在请求时用 `localizeDeep()` / `L(meta.label)` 本地化。启动器自带的数据
+（CLI stdout、模型备注、菜单标签、Router 级参数 help）按原样显示 —— 这是已记录的边界。
 
 ## 手工 DSH 验证
 
@@ -146,7 +158,8 @@ node tools/pack-release.mjs --out <dir>
 
 ## 已知边界
 
-- 服务端返回的展示文案未本地化（见 UI / i18n）。
+- 启动器自身的输出（CLI stdout、启动器日志、文档正文、模型备注、注册表菜单标签、Router 级参数 help）
+  保持启动器的语言；插件的界面文案与插件产生的消息是中英双语的（见 UI / i18n）。
 - `lib/`、`core/` 下的 `*.test.js` 因 `files` 白名单列了整目录而会被打进 tarball。
 - 三个插件包已发布到 npm（`@kan-h/*@0.1.0`，2026-12-16）；技能本身仍通过 Git 检出分发，
   并随 `@kan-h/dsh-llamacpp` 的 `skill/` 一起打包。

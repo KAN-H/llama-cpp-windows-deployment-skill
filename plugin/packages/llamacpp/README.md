@@ -8,29 +8,45 @@ standalone Web UI that runs without DSH.
 
 ## Status
 
-v1 feature-complete and acceptance-verified (T01–T20, see
-`../../.dev-notes/2026-12-12-dsh-llamacpp-suite/tickets.md`). The first-run
+v1 feature-complete, acceptance-verified (T01–T20) and published on npm as
+`0.1.0` — @kan-h/dsh-llamacpp, @kan-h/dsh-local-llm-shim, @kan-h/dsh-llamacpp-suite
+(see `../../.dev-notes/2026-12-12-dsh-llamacpp-suite/tickets.md`). The first-run
 setup wizard (T11–T15) covers environment detection, prebuilt llama.cpp
 download as a persisted job (or source build / import of an existing
 `llama-server.exe` directory), launcher payload install with a contract probe,
 GGUF model import, `apply-update` config generation, managed Router start and
 a real inference smoke test. Profile append (`cordis.patch.yml`) is available
-as an append-only dry-run/apply step. The panel UI is bilingual (T07):
-`clients/panel/locales/{zh,en}.json` hold the 679 stable keys, the client
-follows the system language (Chinese fallback) and `GET
-/api/dsh-llamacpp/setup/i18n/:lang` serves the dictionaries; a scanner test
-fails the build when a bare CJK literal is added to `client.js`. Metrics
-(T08–T10) are stored in `<userData>/metrics.jsonl` and compared through
+as an append-only dry-run/apply step.
+
+The panel UI is **fully bilingual** (T07 + 2026-12-17 server localization; the
+npm `0.1.0` package predates the 2026-12-17 server-message work — use a source
+tarball until the next npm release):
+`clients/panel/locales/{zh,en}.json` hold the 679 panel keys (fetched through
+`GET /api/dsh-llamacpp/setup/i18n/:lang`); every server-produced message the
+panel renders — errors, warnings, freshness reasons, exit-code verdicts, job
+messages, capability tables and the launcher's fixed tunable labels — goes
+through `lib/msg.js` (`L()`) with the English catalog `lib/server-en.json`
+(455 entries), selected per request by the `x-llamacpp-lang` header (or
+`?lang=`). Job handlers capture the submitter's language; switching language
+in the panel refreshes the view. Scanner tests fail the build on a bare CJK
+literal in `client.js` or an untranslated server message.
+
+Metrics (T08–T10) are stored in `<userData>/metrics.jsonl` and compared through
 `POST /api/dsh-llamacpp/metrics/compare`. A real CUDA source build (T14) was
 verified on an RTX 5060 Ti (sm_120, `ggml-cuda.dll`). Packaging and the
-bundled skill provider were verified in a real DSH web profile (T17), see
-below; the wizard was then exercised end to end on a clean Windows 11 VM
-(T19: real release download, Router start, inference `OK`), and the isolated
-host GPU smoke (T20) passed with VRAM released afterwards. See
-`../../.dev-notes/2026-12-12-dsh-llamacpp-suite/` for the specification and
-ticket list. When the launcher explicitly rejects a required structured
-parameter option, the panel reports an incompatible launcher rather than a
-generic JSON error (`launcher_contract_old`, including the router-knob flags).
+bundled skill provider were verified in a real DSH web profile (T17) and on a
+clean Windows 11 VM with @deepseek-ai/dsh 0.3.0-rc.3; the wizard was exercised
+end to end on that VM (T19: real release download, Router start, inference
+`OK`), and the isolated host GPU smoke (T20) passed with VRAM released
+afterwards. Release hardening from an independent code review: loopback-only
+smoke `routerBase`, `pipeline`-based download error propagation,
+confirmation-gated `apply --accept-new`, content-hash freshness stamp
+(`.last-apply.json`), bracketed IPv6 hosts, ASCII-safe env-passed launch
+wrapper. See `../../.dev-notes/2026-12-12-dsh-llamacpp-suite/` for the
+specification and ticket list. When the launcher explicitly rejects a required
+structured parameter option, the panel reports an incompatible launcher rather
+than a generic JSON error (`launcher_contract_old`, including the router-knob
+flags).
 
 ## Installing into DSH and the skill catalog
 
@@ -42,20 +58,22 @@ the loaded body). In a DSH web profile the skill appears in the session skill
 catalog (the `/` menu) and the panel appears under the "本地模型" panel entry.
 Hosts without a `skills` service still load the panel.
 
-Pack the three publishable packages (rewrites `workspace:*` to real versions,
-verifies tarball whitelists and the absence of install scripts):
+Install into an isolated or real DSH profile (published on npm as 0.1.0, which
+predates the 2026-12-17 server localization — pack a source tarball for those):
+
+```sh
+# one command brings panel + shim + bundled skill
+dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
+```
+
+From a source checkout, pack the three publishable packages (rewrites
+`workspace:*` to real versions, verifies tarball whitelists and the absence of
+install scripts) and install the tarballs:
 
 ```sh
 node tools/pack-release.mjs --out dist/release
-```
-
-Install into an isolated or real DSH profile:
-
-```sh
-# before publish: install the packed tarballs directly
 dsh plugin --profile web add file:<path>/kan-h-dsh-llamacpp-0.1.0.tgz
-# after publish: one command brings panel + shim
-dsh plugin --profile web add @kan-h/dsh-llamacpp-suite
+dsh plugin --profile web add file:<path>/kan-h-dsh-local-llm-shim-0.1.0.tgz
 ```
 
 `dsh plugin --profile web add` initializes the profile when needed, adds the
@@ -73,7 +91,7 @@ forwards to pnpm.
 
 | Dimension | Current value | Source |
 | --- | --- | --- |
-| `skillVersion` | v3.17.4 | root `SKILL.md` header |
+| `skillVersion` | v3.17.5 | root `SKILL.md` header |
 | `suiteVersion` | 0.1.0 (each of the three packages versions independently) | `packages/*/package.json` |
 | `payloadVersion` | hash of the shipped loader files (`.payload.json` records it at install time) | `lib/setup/payload.js` |
 | `launcherContract` | probed by `llama_hub.py --help` (`--param-plan`, `--router-params`, ...) | `lib/router-knobs.js` |
