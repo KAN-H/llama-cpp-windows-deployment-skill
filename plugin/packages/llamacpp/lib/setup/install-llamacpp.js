@@ -23,6 +23,7 @@ import { pipeline } from 'node:stream/promises';
 import { spawnCapture } from '../procs.js';
 import { detectEnvironment } from './detect.js';
 import { fetchReleases, mirrorUrl, pickLatestBuildRelease, selectReleaseAssets, buildNumberOf } from './release.js';
+import { L } from '../msg.js';
 
 const GiB = 1024 ** 3;
 /** Free space we insist on before downloading: zips + extracted tree + headroom. */
@@ -70,15 +71,15 @@ export async function downloadToFile(url, dest, options = {}) {
     response = await fetchImpl(url, { redirect: 'follow', signal });
   } catch (error) {
     if (signal?.aborted || error?.name === 'AbortError') throw abortError();
-    throw setupError('network_error', `无法下载 ${url}：${String(error?.message ?? error)}`, {
+    throw setupError('network_error', L("无法下载 {0}：{1}", [url, String(error?.message ?? error)]), {
       url,
-      hint: '检查网络或代理设置；也可以手工下载该文件，放到部署目录后重试。',
+      hint: L("检查网络或代理设置；也可以手工下载该文件，放到部署目录后重试。"),
     });
   }
   if (!response || response.ok !== true || !response.body) {
-    throw setupError('network_error', `下载失败 HTTP ${response?.status ?? '?'}：${url}`, {
+    throw setupError('network_error', L("下载失败 HTTP {0}：{1}", [response?.status ?? '?', url]), {
       url,
-      hint: 'GitHub Release 可能需要代理或镜像；检查网络后重试。',
+      hint: L("GitHub Release 可能需要代理或镜像；检查网络后重试。"),
     });
   }
   const headerTotal = Number(response.headers?.get?.('content-length')) || 0;
@@ -106,7 +107,7 @@ export async function downloadToFile(url, dest, options = {}) {
     try { fs.rmSync(dest, { force: true }); } catch { /* best effort */ }
     if (signal?.aborted || error?.name === 'AbortError') throw abortError();
     if (error?.code) throw error;
-    throw setupError('network_error', `下载中断：${String(error?.message ?? error)}`, { url });
+    throw setupError('network_error', L("下载中断：{0}", [String(error?.message ?? error)]), { url });
   }
   return received;
 }
@@ -124,8 +125,8 @@ export async function extractArchive(zip, destDir, { run = spawnCapture } = {}) 
     : ['unzip', ['-o', zip, '-d', destDir]];
   const result = await run(command, args, 600000);
   if (result.status !== 0) {
-    throw setupError('extract_failed', `解压失败（exit ${result.status}）：${firstLine(result.stderr) || firstLine(result.stdout)}`, {
-      hint: '压缩包可能损坏或磁盘空间不足；可删除后重试下载。',
+    throw setupError('extract_failed', L("解压失败（exit {0}）：{1}", [result.status, firstLine(result.stderr) || firstLine(result.stdout)]), {
+      hint: L("压缩包可能损坏或磁盘空间不足；可删除后重试下载。"),
     });
   }
 }
@@ -174,19 +175,19 @@ export async function verifyServerBinary({ serverExe, run = spawnCapture }) {
     if (DLL_NOT_FOUND_CODES.has(version.status) || /0xc0000135|c0000135/i.test(versionText)) {
       throw setupError(
         'runtime_missing',
-        'llama-server.exe 无法加载：缺少 MSVC 运行库（0xC0000135 / STATUS_DLL_NOT_FOUND）',
+        L("llama-server.exe 无法加载：缺少 MSVC 运行库（0xC0000135 / STATUS_DLL_NOT_FOUND）"),
         {
-          hint: `安装官方 VC++ Redistributable x64（${VC_REDIST_URL}），静默参数 /install /quiet /norestart，然后重试。`,
+          hint: L("安装官方 VC++ Redistributable x64（{0}），静默参数 /install /quiet /norestart，然后重试。", [VC_REDIST_URL]),
           exitCode: version.status,
         },
       );
     }
-    throw setupError('verify_failed', `llama-server.exe --version 退出 ${version.status}：${firstLine(versionText)}`);
+    throw setupError('verify_failed', L("llama-server.exe --version 退出 {0}：{1}", [version.status, firstLine(versionText)]));
   }
   const help = await run(serverExe, ['--help'], 30000);
   const helpText = `${help.stdout || ''}\n${help.stderr || ''}`;
   if (help.status !== 0) {
-    throw setupError('verify_failed', `llama-server.exe --help 退出 ${help.status}：${firstLine(helpText)}`);
+    throw setupError('verify_failed', L("llama-server.exe --help 退出 {0}：{1}", [help.status, firstLine(helpText)]));
   }
   const fingerprint = {
     modelsPreset: /--models-preset\b/.test(helpText),
@@ -196,9 +197,9 @@ export async function verifyServerBinary({ serverExe, run = spawnCapture }) {
     metrics: /--metrics\b/.test(helpText),
   };
   if (!fingerprint.modelsPreset || !fingerprint.ctxSize || !fingerprint.host) {
-    throw setupError('fingerprint_mismatch', 'llama-server.exe --help 缺少 Router/服务必需参数', {
+    throw setupError('fingerprint_mismatch', L("llama-server.exe --help 缺少 Router/服务必需参数"), {
       fingerprint,
-      hint: '下载到的可能不是完整的 llama-server 发行包；请检查上游资产或改用手工来源。',
+      hint: L("下载到的可能不是完整的 llama-server 发行包；请检查上游资产或改用手工来源。"),
     });
   }
   const versionLine = versionText.split(/\r?\n/).map((line) => line.trim()).find((line) => /version|build/i.test(line)) || firstLine(versionText);
@@ -219,8 +220,8 @@ export async function verifyServerBinary({ serverExe, run = spawnCapture }) {
  */
 export async function installLlamaCpp(job, deps = {}) {
   const { launcherRoot, ports = {}, input = {}, signal, progress = () => {}, log = () => {} } = job;
-  if (!launcherRoot) throw setupError('launcher_root_missing', '没有配置部署目录（launcherRoot）');
-  if (signal?.aborted) throw setupError('cancelled', '安装已取消');
+  if (!launcherRoot) throw setupError('launcher_root_missing', L("没有配置部署目录（launcherRoot）"));
+  if (signal?.aborted) throw setupError('cancelled', L("安装已取消"));
   const run = deps.run || spawnCapture;
   const fetchImpl = deps.fetchImpl || fetch;
   const mirror = deps.mirror ?? input.githubMirror ?? process.env.LLAMACPP_GH_MIRROR ?? '';
@@ -231,8 +232,8 @@ export async function installLlamaCpp(job, deps = {}) {
 
   const requested = input.variant && input.variant !== 'auto' ? input.variant : env.recommendation?.variant || (env.gpu ? 'cuda' : 'cpu');
   if (requested === 'cuda' && !(env.gpu && env.gpu.vendor === 'nvidia')) {
-    throw setupError('gpu_required', '选择了 CUDA 构建，但没有检测到 NVIDIA GPU', {
-      hint: '改用 CPU 构建（variant: "cpu"），或安装 NVIDIA 驱动后重试。',
+    throw setupError('gpu_required', L("选择了 CUDA 构建，但没有检测到 NVIDIA GPU"), {
+      hint: L("改用 CPU 构建（variant: \"cpu\"），或安装 NVIDIA 驱动后重试。"),
     });
   }
 
@@ -246,9 +247,9 @@ export async function installLlamaCpp(job, deps = {}) {
       : pickLatestBuildRelease(releases);
     if (!release) {
       throw setupError('release_not_found', wanted
-        ? `GitHub Releases 中没有找到构建 ${wanted}`
-        : 'GitHub Releases 中没有找到带 Windows 资产的 llama.cpp 构建', {
-        hint: '检查网络能否访问 api.github.com；或指定 input.build（如 "b13263"）。',
+        ? L("GitHub Releases 中没有找到构建 {0}", [wanted])
+        : L("GitHub Releases 中没有找到带 Windows 资产的 llama.cpp 构建"), {
+        hint: L("检查网络能否访问 api.github.com；或指定 input.build（如 \"b13263\"）。"),
       });
     }
     const selectionEnv = requested === 'cpu'
@@ -257,8 +258,8 @@ export async function installLlamaCpp(job, deps = {}) {
     selection = (deps.selectAssets || selectReleaseAssets)(release, selectionEnv);
   } catch (error) {
     if (error?.code) throw error;
-    throw setupError('network_error', `查询 llama.cpp 最新版本失败：${String(error?.message ?? error)}`, {
-      hint: '检查网络/代理（api.github.com）；在 GitHub 被阻断的网络里可设置环境变量 LLAMACPP_GH_MIRROR=https://gh-proxy.com 走镜像；稍后重试。',
+    throw setupError('network_error', L("查询 llama.cpp 最新版本失败：{0}", [String(error?.message ?? error)]), {
+      hint: L("检查网络/代理（api.github.com）；在 GitHub 被阻断的网络里可设置环境变量 LLAMACPP_GH_MIRROR=https://gh-proxy.com 走镜像；稍后重试。"),
     });
   }
   if (!selection.ok) {
@@ -271,10 +272,10 @@ export async function installLlamaCpp(job, deps = {}) {
   const totalBytes = selection.assets.reduce((sum, asset) => sum + (Number(asset.size) || 0), 0);
   const required = totalBytes * DISK_FACTOR + DISK_HEADROOM_BYTES;
   if (env.disk?.ok && Number.isFinite(env.disk.freeBytes) && env.disk.freeBytes < required) {
-    throw setupError('disk_full', `磁盘空间不足：需要约 ${(required / GiB).toFixed(1)} GiB，${env.disk.path} 只剩 ${(env.disk.freeBytes / GiB).toFixed(1)} GiB`, {
+    throw setupError('disk_full', L("磁盘空间不足：需要约 {0} GiB，{1} 只剩 {2} GiB", [(required / GiB).toFixed(1), env.disk.path, (env.disk.freeBytes / GiB).toFixed(1)]), {
       requiredGiB: Math.round((required / GiB) * 10) / 10,
       freeGiB: env.disk.freeGiB,
-      hint: `清理 ${env.disk.path} 所在磁盘，或把部署目录改到更大的盘后重试。`,
+      hint: L("清理 {0} 所在磁盘，或把部署目录改到更大的盘后重试。", [env.disk.path]),
     });
   }
 
@@ -305,16 +306,16 @@ export async function installLlamaCpp(job, deps = {}) {
         },
       });
       if (asset.size && received !== asset.size) {
-        throw setupError('download_incomplete', `${asset.name} 大小不符：期望 ${asset.size}，实际 ${received}`, {
-          hint: '下载被截断（代理或网络中断）；重试即可。',
+        throw setupError('download_incomplete', L("{0} 大小不符：期望 {1}，实际 {2}", [asset.name, asset.size, received]), {
+          hint: L("下载被截断（代理或网络中断）；重试即可。"),
         });
       }
       if (asset.digest && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)) {
         const actual = sha256File(dest);
         const expected = asset.digest.slice('sha256:'.length).toLowerCase();
         if (actual !== expected) {
-          throw setupError('checksum_mismatch', `${asset.name} 校验失败：期望 sha256 ${expected}，实际 ${actual}`, {
-            hint: '下载内容被篡改或不完整；重试下载。',
+          throw setupError('checksum_mismatch', L("{0} 校验失败：期望 sha256 {1}，实际 {2}", [asset.name, expected, actual]), {
+            hint: L("下载内容被篡改或不完整；重试下载。"),
           });
         }
       }
@@ -331,8 +332,8 @@ export async function installLlamaCpp(job, deps = {}) {
     checkpoint({ phase: 'install', pct: 84, detail: launcherRoot });
     const serverExe = findServerExe(extracted);
     if (!serverExe) {
-      throw setupError('extract_failed', '压缩包里没有 llama-server.exe', {
-        hint: '上游发行的资产结构可能已变化；请检查下载到的文件，或改用源码构建。',
+      throw setupError('extract_failed', L("压缩包里没有 llama-server.exe"), {
+        hint: L("上游发行的资产结构可能已变化；请检查下载到的文件，或改用源码构建。"),
       });
     }
     const binaryDir = path.dirname(serverExe);
@@ -359,7 +360,7 @@ export async function installLlamaCpp(job, deps = {}) {
     };
   } catch (error) {
     if (error?.name === 'AbortError' || signal?.aborted) {
-      throw setupError('cancelled', '安装已取消');
+      throw setupError('cancelled', L("安装已取消"));
     }
     throw error;
   } finally {

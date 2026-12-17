@@ -14,6 +14,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { resolveLauncherRoot, resolvePython, targetAvailable } from './launcher.js';
 import { redactDeep } from './redact.js';
+import { L } from './msg.js';
 
 /** 端口键顺序与启动器一致（llama_hub.py 的 LAUNCHERS）。 */
 export const PORT_KEYS = ['gemma4', 'embed', 'router', 'qwen', 'cpu'];
@@ -69,11 +70,11 @@ export function httpGetJson(url, { timeoutMs = 2000 } = {}) {
     try {
       target = new URL(url);
     } catch (error) {
-      resolve({ ok: false, status: 0, json: null, text: '', error: `URL 非法：${url}`, ms: Date.now() - started });
+      resolve({ ok: false, status: 0, json: null, text: '', error: L("URL 非法：{0}", [url]), ms: Date.now() - started });
       return;
     }
     if (target.protocol !== 'http:') {
-      resolve({ ok: false, status: 0, json: null, text: '', error: `只允许 http: 端点（收到 ${target.protocol}）`, ms: Date.now() - started });
+      resolve({ ok: false, status: 0, json: null, text: '', error: L("只允许 http: 端点（收到 {0}）", [target.protocol]), ms: Date.now() - started });
       return;
     }
     const request = http.request({
@@ -193,14 +194,14 @@ export async function collectStatus(cfg) {
     const available = targetAvailable(launcherRoot.root, key);
     if (!Number.isFinite(port) || port <= 0) {
       return {
-        key, label: meta.label, port: null, listening: false, error: '端口未配置',
+        key, label: L(meta.label), port: null, listening: false, error: L("端口未配置"),
         source: 'config', bat: meta.bat, available, interactive: meta.interactive,
       };
     }
     const probe = await tcpProbe(port);
     return {
       key,
-      label: meta.label,
+      label: L(meta.label),
       port,
       listening: probe.listening,
       error: probe.listening ? null : (probe.error ?? 'closed'),
@@ -236,7 +237,7 @@ export async function collectStatus(cfg) {
     error: healthResult?.error ?? null,
     source: `${routerBase}/health`,
     note: health === 'unauthorized'
-      ? '鉴权端点不接受匿名探测（/v1/models、/props、/metrics 都需要 key）；插件不持有 key，也不会去探测它们。'
+      ? L("鉴权端点不接受匿名探测（/v1/models、/props、/metrics 都需要 key）；插件不持有 key，也不会去探测它们。")
       : undefined,
   };
 
@@ -244,8 +245,8 @@ export async function collectStatus(cfg) {
   const shimResult = shimUrl ? await httpGetJson(shimUrl, { timeoutMs: 2500 }) : null;
   let shim;
   if (!shimResult) {
-    shim = { url: shimUrl, reachable: false, error: '未配置 shimStatusUrl', source: shimUrl };
-    warnings.push('未配置 shimStatusUrl：面板无法显示"当前 loaded 模型"。');
+    shim = { url: shimUrl, reachable: false, error: L("未配置 shimStatusUrl"), source: shimUrl };
+    warnings.push(L("未配置 shimStatusUrl：面板无法显示\"当前 loaded 模型\"。"));
   } else if (shimResult.ok && shimResult.json) {
     shim = { url: shimUrl, reachable: true, ...pickShim(shimResult.json), source: shimUrl, ms: shimResult.ms };
   } else {
@@ -256,28 +257,28 @@ export async function collectStatus(cfg) {
       source: shimUrl,
       ms: shimResult.ms,
     };
-    warnings.push(`shim 状态端点读不到（${shim.error}）：DSH 的 local-auto 跟随会失效，但 8082 可能仍在跑。`);
+    warnings.push(L("shim 状态端点读不到（{0}）：DSH 的 local-auto 跟随会失效，但 8082 可能仍在跑。", [shim.error]));
   }
 
   if (health === 'ok' && shim.reachable === false) {
-    warnings.push('8082 在线但 shim 8090 离线：面板只能确认"router 活着"，说不出当前 loaded 模型。');
+    warnings.push(L("8082 在线但 shim 8090 离线：面板只能确认\"router 活着\"，说不出当前 loaded 模型。"));
   }
   // ⚠️ 只有"真的一个可用模型都没有"时才提示。sleeping 是**可用**（下一条请求会唤醒），
   // 以前把它也算成"没有 loaded"，于是休眠期面板会劝用户去 8082 手动加载 —— 误导。
   if (shim.reachable && shim.active === null && shim.candidates.length > 0) {
-    warnings.push('router 当前没有任何模型驻留（全是 unloaded）：在「服务」里点「加载 / 切换」选一个，或直接发请求让它自动加载。');
+    warnings.push(L("router 当前没有任何模型驻留（全是 unloaded）：在「服务」里点「加载 / 切换」选一个，或直接发请求让它自动加载。"));
   }
   if (shim.reachable && shim.activeState === 'sleeping' && shim.active) {
-    warnings.push(`当前模型处于休眠（${shim.active.id}）：权重已释放、进程还在。`
-      + '下一条请求会自动唤醒（实测首字约 +24 s），也可以在「服务」里点「唤醒」。');
+    warnings.push(L("当前模型处于休眠（{0}）：权重已释放、进程还在。", [shim.active.id])
+      + L("下一条请求会自动唤醒（实测首字约 +24 s），也可以在「服务」里点「唤醒」。"));
   }
   const listeningPorts = portProbes.filter((item) => item.listening);
   if (listeningPorts.length > 1) {
-    warnings.push(`同时有 ${listeningPorts.length} 个端口在跑（${listeningPorts.map((item) => item.port).join(', ')}）：16GB 显存可能不够，同一时刻建议只留一个。`);
+    warnings.push(L("同时有 {0} 个端口在跑（{1}）：16GB 显存可能不够，同一时刻建议只留一个。", [listeningPorts.length, listeningPorts.map((item) => item.port).join(', ')]));
   }
   if (deprecatedTargets.length > 0) {
-    warnings.push(`有 ${deprecatedTargets.length} 个启动目标的脚本已不存在（${deprecatedTargets.map((item) => `${item.key}:${item.port}`).join('、')}）：`
-      + '面板不会替你启动它们，也不会再显示它们的菜单项。把脚本放回 launcher/ 就会自动恢复。');
+    warnings.push(L("有 {0} 个启动目标的脚本已不存在（{1}）：", [deprecatedTargets.length, deprecatedTargets.map((item) => `${item.key}:${item.port}`).join(L("、"))])
+      + L("面板不会替你启动它们，也不会再显示它们的菜单项。把脚本放回 launcher/ 就会自动恢复。"));
   }
 
   const payload = {
@@ -303,8 +304,8 @@ export async function collectStatus(cfg) {
       model: 'local-auto',
       apiKeyEnv: 'LOCAL_LLM_8082_API_KEY',
       baseURL: 'http://127.0.0.1:8090/v1',
-      note: 'DSH 侧配置不用改：shim 每次请求都会重新确认 loaded，模型换掉后 local-auto 自动跟随。',
-      source: 'profile llm-pi-ai.providers.llama-router（只读展示）',
+      note: L("DSH 侧配置不用改：shim 每次请求都会重新确认 loaded，模型换掉后 local-auto 自动跟随。"),
+      source: L("profile llm-pi-ai.providers.llama-router（只读展示）"),
     },
     allowLaunch: Boolean(cfg.allowLaunch),
     allowLauncherWrites: Boolean(cfg.allowLauncherWrites),
@@ -318,17 +319,17 @@ export async function collectStatus(cfg) {
  * @param {object} payload
  */
 export function summarizeStatus(payload) {
-  if (!payload) return '无状态';
+  if (!payload) return L("无状态");
   const shim = payload.shim;
   if (shim?.reachable && shim.active?.id) {
     return shim.activeState === 'sleeping'
-      ? `router 在线，休眠中 = ${shim.active.id}（下一条请求自动唤醒，首字约 +24 s）`
-      : `router 在线，loaded = ${shim.active.id}`;
+      ? L("router 在线，休眠中 = {0}（下一条请求自动唤醒，首字约 +24 s）", [shim.active.id])
+      : L("router 在线，loaded = {0}", [shim.active.id]);
   }
-  if (payload.router?.health === 'ok') return 'router 在线，但没有可读的模型状态（shim 离线？）';
+  if (payload.router?.health === 'ok') return L("router 在线，但没有可读的模型状态（shim 离线？）");
   if (payload.ports?.some((item) => item.listening)) {
     const keys = payload.ports.filter((item) => item.listening).map((item) => item.key).join('/');
-    return `${keys} 在线，但 8082 router 未响应 /health`;
+    return L("{0} 在线，但 8082 router 未响应 /health", [keys]);
   }
-  return '全部离线（这正常：需要先起 router）';
+  return L("全部离线（这正常：需要先起 router）");
 }

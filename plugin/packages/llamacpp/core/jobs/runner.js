@@ -10,6 +10,7 @@
  * Handlers own process spawning. They receive `signal` and must kill their
  * child on abort; the runner only guarantees the state transitions.
  */
+import { currentLang, runWithLang } from '../../lib/msg.js';
 export function createJobRunner({ store, handlers }) {
   const active = new Map(); // id -> AbortController
   const skipped = new Set(); // cancelled while queued
@@ -72,8 +73,11 @@ export function createJobRunner({ store, handlers }) {
    */
   function submit(kind, input = {}) {
     const job = store.create(kind, input);
+    // The handler (and its job log) runs after the HTTP response, so carry the
+    // submitter's language into the background execution explicitly.
+    const lang = currentLang();
     const prev = chains.get(kind) || Promise.resolve();
-    const run = prev.then(() => execute(job));
+    const run = prev.then(() => runWithLang(lang, () => execute(job)));
     chains.set(kind, run.catch(() => {
       console.error(`[llamacpp jobs] ${job.id} could not be persisted; inspect the job error.`);
     }));

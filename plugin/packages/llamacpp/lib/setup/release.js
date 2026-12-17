@@ -14,6 +14,7 @@
  * Pure selection logic: network access is injected (`fetchImpl`) and the API
  * shape is the one GitHub actually returns.
  */
+import { L } from '../msg.js';
 
 export const RELEASES_API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=50';
 export const RELEASES_PAGE = 'https://github.com/ggml-org/llama.cpp/releases';
@@ -58,19 +59,19 @@ export async function fetchReleases({ fetchImpl = fetch, timeoutMs = 20000, url 
       signal: controller.signal,
     });
   } catch (error) {
-    const wrapped = new Error(`无法访问 GitHub Releases API：${String(error?.message ?? error)}`);
+    const wrapped = new Error(L("无法访问 GitHub Releases API：{0}", [String(error?.message ?? error)]));
     wrapped.code = 'network_error';
     throw wrapped;
   } finally {
     clearTimeout(timer);
   }
   if (!response || response.ok !== true) {
-    const error = new Error(`GitHub Releases API 返回 HTTP ${response?.status ?? '?'}`);
+    const error = new Error(L("GitHub Releases API 返回 HTTP {0}", [response?.status ?? '?']));
     error.code = 'network_error';
     throw error;
   }
   const body = await response.json();
-  if (!Array.isArray(body)) throw new Error('GitHub Releases API 返回的不是数组');
+  if (!Array.isArray(body)) throw new Error(L("GitHub Releases API 返回的不是数组"));
   return body;
 }
 
@@ -156,11 +157,11 @@ function assetNotFound(release, env, detail) {
   return {
     ok: false,
     code: 'asset_not_found',
-    error: `没有找到可用的 llama.cpp Windows 构建资产：${detail}`,
+    error: L("没有找到可用的 llama.cpp Windows 构建资产：{0}", [detail]),
     tag: release?.tag_name || null,
     available,
-    hint: `上游资产命名可能已变化。请查看 ${RELEASES_PAGE}${release?.tag_name ? `/tag/${release.tag_name}` : ''} 的 Assets；`
-      + `当前 release 的资产：${available.join(', ') || '(无)'}`,
+    hint: L("上游资产命名可能已变化。请查看 {0}{1} 的 Assets；", [RELEASES_PAGE, release?.tag_name ? `/tag/${release.tag_name}` : ''])
+      + L("当前 release 的资产：{0}", [available.join(', ') || L("(无)")]),
   };
 }
 
@@ -176,8 +177,8 @@ export function selectReleaseAssets(release, env = {}) {
   if (build === null) {
     return {
       ok: false, code: 'release_invalid',
-      error: `不是有效的 llama.cpp 构建 tag：${release?.tag_name ?? '(空)'}`,
-      hint: `期望形如 b13263 的 tag，见 ${RELEASES_PAGE}`,
+      error: L("不是有效的 llama.cpp 构建 tag：{0}", [release?.tag_name ?? L("(空)")]),
+      hint: L("期望形如 b13263 的 tag，见 {0}", [RELEASES_PAGE]),
     };
   }
 
@@ -192,10 +193,10 @@ export function selectReleaseAssets(release, env = {}) {
     if (!candidates.length) {
       const allCuda = parsed.cuda.map((a) => `${a.name}(cuda ${a.cuda}, ${a.arch})`);
       const detail = computeMajor >= 12
-        ? `RTX Blackwell（compute ${env.gpu.computeCap}）需要 CUDA ${minCudaMajor}+ 的 x64 构建`
-        : `没有适配 ${env.gpu.name || 'NVIDIA GPU'} 的 CUDA 构建`;
+        ? L("RTX Blackwell（compute {0}）需要 CUDA {1}+ 的 x64 构建", [env.gpu.computeCap, minCudaMajor])
+        : L("没有适配 {0} 的 CUDA 构建", [env.gpu.name || 'NVIDIA GPU']);
       const miss = assetNotFound(release, env, detail);
-      return { ...miss, hint: `${miss.hint}；已找到的 CUDA 资产：${allCuda.join(', ') || '(无)'}` };
+      return { ...miss, hint: L("{0}；已找到的 CUDA 资产：{1}", [miss.hint, allCuda.join(', ') || L("(无)")]) };
     }
     const main = candidates[0];
     const cudart = parsed.cudart
@@ -205,7 +206,7 @@ export function selectReleaseAssets(release, env = {}) {
     if (!cudart) {
       warnings.push({
         code: 'cudart_missing',
-        message: `未找到与 cuda ${main.cuda} 匹配的 cudart 运行时包；若系统没有 CUDA 运行库，llama-server.exe 将报缺 cudart64_*.dll`,
+        message: L("未找到与 cuda {0} 匹配的 cudart 运行时包；若系统没有 CUDA 运行库，llama-server.exe 将报缺 cudart64_*.dll", [main.cuda]),
       });
     }
     return {
@@ -223,7 +224,7 @@ export function selectReleaseAssets(release, env = {}) {
     .sort((a, b) => b.build - a.build)[0]
     || parsed.cpu.find((asset) => asset.arch === 'x64');
   if (!cpu) {
-    return assetNotFound(release, env, `未找到 win-cpu-${arch} 构建`);
+    return assetNotFound(release, env, L("未找到 win-cpu-{0} 构建", [arch]));
   }
   return {
     ok: true,

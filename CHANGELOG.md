@@ -2,6 +2,42 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.17.5] - 2026-12-17
+
+> 主题：**完整双语界面（含服务端文案）+ 发布加固 + README 功能全景刷新**。2026-12-17 公开仓库改动集合；
+> 本机私人部署与已部署技能副本未被触碰。
+
+### Added
+- **服务端文案本地化**：新增 `plugin/packages/llamacpp/lib/msg.js`（`L()`、`runWithLang`、
+  `localizeDeep`）与 `lib/server-en.json`（455 条英文译文）。`lib/` + `core/` 里 439 条中文展示文案
+  （错误、告警、新鲜度原因、退出码结论、能力矩阵、作业消息、启动器可调参数标签）改为 `L()`；HTTP 边界
+  （`core/routes/dispatch.js`）按 `x-llamacpp-lang` / `?lang=` 建立请求语言作用域；作业按提交时语言运行；
+  状态缓存按语言分桶。客户端每次 API 调用携带当前语言，切换语言即时重新拉取并重挂载当前视图。
+- **服务端 i18n 门禁**：`lib/server-i18n.test.js` —— 扫描 `lib/`+`core/` 的 CJK 字面量必须走 `L()` 或在
+  模块级标签表内；每条消息必须有英文条目且英文不含 CJK；`L()` / `localizeDeep` / 作业语言 / HTTP 头行为测试。
+- **DSH 0.3.0-rc.3 真机验收记录**（干净 Windows 11 VM：Node `^24.22.3 || >=26.13.1`、`pnpm` 在 PATH）。
+- **三包发布 npm 0.1.0（2026-12-16）**：`@kan-h/dsh-llamacpp`、`@kan-h/dsh-local-llm-shim`、`@kan-h/dsh-llamacpp-suite`。
+  **注意：0.1.0 早于本版 2026-12-17 的服务端英文文案与 README 刷新**，这些改动需随下一次 npm 发布（计划 0.1.1）才在 npm 渠道可用；
+  此前请从源码检出/tarball 安装。
+- **README 界面截图与动图**：`plugin/media/screenshots/`（7 张干净 VM 实拍 + `wizard-flow.gif` / `dsh-flow.gif`）；
+  `plugin/README(.zh)`、根 README 新增功能亮点 / 近期更新 / 已知边界，安装规范收敛为一条 npm 命令优先并标注 0.1.0 版本时点。
+
+### Fixed
+- 推理冒烟只接受回环 http 且无凭据的 `routerBase`，Router API key 不再可能被发往任意 URL。
+- `downloadToFile` 改用 `stream.pipeline`，写磁盘失败（EACCES/ENOSPC/EISDIR）以带 code 的错误 reject，
+  不再因未处理的流 error 让宿主进程崩溃。
+- 运维页新增二阶确认的「接受新模型并应用（`--accept-new`）」（core 接受 `{action:'apply', acceptNew:true}`
+  → `--fix-moe --yes --accept-new`），`--check` 返回 exit 2 后不再是死路。
+- IPv6 `::1` 主机在健康检查 URL 中加方括号（`core.js` / `lib/setup/router.js`）。
+- 交互菜单启动包装保持纯 ASCII，部署根与目标 bat 通过环境变量传递（非 ASCII 部署路径可用）。
+- `update_launchers.py` 成功 apply 后写 `launcher/backup/.last-apply.json`，面板参数新鲜度按内容哈希判定
+  （修复新装后立即误报「参数还没生效：ini 未重建」）。
+
+### Changed
+- `client.js`：API 请求携带 `x-llamacpp-lang`；语言切换时清空上次命令结果并刷新全部数据、重挂载视图。
+- `SKILL.md` 版本升至 v3.17.5；`plugin/DEVELOPING(.zh)` 增补服务端 i18n 架构与门禁说明。
+- `plugin/.dev-notes/reviews/2026-12-16-v1-release-review.md` 记录独立代码复核逐条处置（评测材料，不随包）。
+
 ## [v3.17.4] - 2026-12-14
 
 > 主题：**DSH 插件套件 + 独立 Web UI 文档落地**。全部改动在公开仓库 `feat/dsh-plugin-suite` 分支上；
@@ -19,9 +55,6 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
   测试/打包验证与双语文档更新步骤。
 
 ### Fixed
-- **应用更新后参数新鲜度误报**：`update_launchers.py` 补上 `write_apply_stamp()`（写 `launcher/backup/.last-apply.json`，
-  记录本次成功的 apply 处理过的 `preset-overrides.json` sha256）。公开载荷此前缺这一步，面板只能退回 mtime 口径，
-  刚应用完就可能提示「参数还没生效：ini 未重建」（干净 VM 实拍复现）；正常应用后现在按内容口径判定为已生效。
 - 删除 `PRIVACY.md` 中已过时的“作业库与指标仅为原型、安装器未实现、独立启动不恢复作业”等描述。
 - **面板视图切换刷新数据**：向导完成后首次进入「模型 / 服务 / 文档 / 日志」不再显示应用启动时的旧错误或空数据
   —— 进入 `models`/`params` 重新拉取 `params-json`，`services` 刷新 Router 模型/端口归属/启动菜单，

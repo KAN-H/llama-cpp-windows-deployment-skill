@@ -10,8 +10,8 @@
 
 | File | Description |
 |------|-------------|
-| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.17.4, llama.cpp b10056 – b13267) |
-| [`plugin/`](./plugin/README.md) | **DSH plugin suite & standalone Web UI** — panel, first-run wizard (download/build llama.cpp, payload, models, Router, smoke), jobs, metrics, bilingual UI; see [English](./plugin/README.md) / [中文](./plugin/README.zh.md) |
+| [`SKILL.md`](./SKILL.md) | Main skill file — activated by Agent on demand (v3.17.5, llama.cpp b10056 – b13267) |
+| [`plugin/`](./plugin/README.md) | **DSH plugin suite & standalone Web UI** — panel, first-run wizard (download/build llama.cpp, payload, models, Router, smoke), jobs, metrics, fully bilingual UI (English + 中文, including server messages); see [English](./plugin/README.md) / [中文](./plugin/README.zh.md) |
 | **[`references/INDEX.md`](./references/INDEX.md)** | **Quick index** — session logs / guides / assets, plus the **authoritative code-path table** |
 | [`references/assets/gemma4-menu-scripts.bat`](./references/assets/gemma4-menu-scripts.bat) | Full 10-option Gemma 4 launch menu (Q5/Q8, QAT, MTP, 26B-A4B) |
 | [`references/assets/qwen-scripts.bat`](./references/assets/qwen-scripts.bat) | Qwen 3-tier deployment scripts (bare / external draft / built-in MTP) |
@@ -56,17 +56,23 @@
 
 ## 🧩 DSH Plugin & Standalone Web UI
 
-The same skill can be used three ways:
+The same skill ships three ways from one core:
 
-- **Skill only** — copy the root payload (`SKILL.md`, `references/`, `scripts/`, ...) into your agent's skills directory as `llama-cpp-windows-deployment`.
-- **DSH plugin** — `dsh plugin --profile web add @kan-h/dsh-llamacpp-suite` (published on npm; or install the packed tarballs from `node plugin/tools/pack-release.mjs --out <dir>`). The panel appears under "本地模型 / Local models" and the skill shows up in the session skill catalog.
-- **Standalone Web UI** — `node plugin/packages/llamacpp/bin/serve.mjs --root <launcherRoot> --allow-writes --allow-launch` and open the printed loopback URL.
+| Way | Start with |
+|------|-----------|
+| **DSH plugin** | `dsh plugin --profile web add @kan-h/dsh-llamacpp-suite` — panel + `local-auto` shim + the skill in the session catalog (on npm) |
+| **Standalone Web UI** | `node plugin/packages/llamacpp/bin/serve.mjs --root <launcherRoot> --allow-writes --allow-launch` |
+| **Skill only** | copy the root payload (`SKILL.md`, `references/`, `scripts/`, …) into your agent’s skills directory as `llama-cpp-windows-deployment` |
+
+> npm `0.1.0` (2026-12-16) predates the 2026-12-17 complete English UI and README refresh; use the source-checkout/tarball install in [plugin/README.md](./plugin/README.md) until the next npm release.
+
+**What the panel gives you:** a from-zero wizard (environment check → download/verify the latest llama.cpp Windows release or build CUDA from source → launcher payload → import GGUF → generate config → start Router → real inference test), Router model load/switch/wake/unload without restarting the port, safe parameter tuning (preview → one-time token → backup → rebuild → automatic rollback), an ops console (diagnose / audit / ini diff / draft audit / preview / apply), durable jobs with logs and cancel, metrics with A/B compare, and a fully bilingual **中文 / English** UI. Recent updates: complete English localization of server messages, post-review hardening (`--accept-new` action, content-hash freshness, loopback-only smoke, IPv6, ASCII-safe launch wrapper), and DSH 0.3.0-rc.3 acceptance on a clean Windows 11 VM.
 
 ![First-run wizard](https://raw.githubusercontent.com/KAN-H/llama-cpp-windows-deployment-skill/main/plugin/media/screenshots/01-wizard.png)
 
-*First-run wizard in a clean Windows 11 VM — empty machine, self-provided GGUF, CPU build. More screenshots and GIFs: [plugin/README.md](./plugin/README.md#screenshots).*
+*First-run wizard in a clean Windows 11 VM — empty machine, self-provided GGUF, CPU build. More screenshots and the GIF flows: [plugin/README.md](./plugin/README.md#screenshots).*
 
-The first-run wizard covers environment detection, downloading the latest Windows llama.cpp release (or building from source), installing the launcher payload, importing a GGUF you provide, generating `models-config.ini`, starting the Router and running an inference smoke test. See [plugin/README.md](./plugin/README.md) (or [中文](./plugin/README.zh.md)), [DEVELOPING.md](./plugin/DEVELOPING.md) and [MIGRATION.md](./plugin/MIGRATION.md).
+DSH prerequisites: Node `^24.22.3 || >=26.13.1` and `pnpm` on `PATH`. Full install/config, prerequisites and the management surface: [plugin/README.md](./plugin/README.md) · [中文](./plugin/README.zh.md) · [DEVELOPING.md](./plugin/DEVELOPING.md) · [MIGRATION.md](./plugin/MIGRATION.md).
 
 ## 🎯 When to Use
 

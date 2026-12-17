@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { redact } from './redact.js';
+import { L } from './msg.js';
 
 /**
  * 可启动的目标：与 `llama_hub.py` 的 `LAUNCHERS` 键名、端口、脚本一一对应。
@@ -101,7 +102,7 @@ export function incompatibleLauncherOption(result, options) {
   const rejected = new Set(match[1].trim().split(/\s+/));
   const option = options.find((value) => rejected.has(value));
   return option
-    ? { code: 'launcher_contract_old', error: `启动器版本过旧或不兼容：不支持 ${option}。请安装支持结构化参数接口的启动器载荷。` }
+    ? { code: 'launcher_contract_old', error: L("启动器版本过旧或不兼容：不支持 {0}。请安装支持结构化参数接口的启动器载荷。", [option]) }
     : null;
 }
 
@@ -150,11 +151,11 @@ export function resolveLauncherRoot(raw) {
       root: '',
       rootExists: false,
       source,
-      reason: '未配置 launcherRoot（llama.cpp 启动器仓库根）。见 README「配置」：在 profile 的 llamacpp 行 config 里写 launcherRoot，或设置 LLAMACPP_ROOT 环境变量。',
+      reason: L("未配置 launcherRoot（llama.cpp 启动器仓库根）。见 README「配置」：在 profile 的 llamacpp 行 config 里写 launcherRoot，或设置 LLAMACPP_ROOT 环境变量。"),
     };
   }
   const root = path.resolve(value.replace(/^["']|["']$/g, ''));
-  return { root, rootExists: fs.existsSync(root), source, reason: fs.existsSync(root) ? undefined : `launcherRoot 不存在：${root}` };
+  return { root, rootExists: fs.existsSync(root), source, reason: fs.existsSync(root) ? undefined : L("launcherRoot 不存在：{0}", [root]) };
 }
 
 /**
@@ -207,8 +208,8 @@ export function runHubCommand(options) {
     command, error,
   });
 
-  if (!root || !fs.existsSync(root)) return Promise.resolve(fail(`launcherRoot 不可用：${root || '(未配置)'}`));
-  if (!fs.existsSync(entry)) return Promise.resolve(fail(`启动器入口不存在：${entry}`));
+  if (!root || !fs.existsSync(root)) return Promise.resolve(fail(L("launcherRoot 不可用：{0}", [root || L("(未配置)")])));
+  if (!fs.existsSync(entry)) return Promise.resolve(fail(L("启动器入口不存在：{0}", [entry])));
 
   return new Promise((resolve) => {
     let stdout = '';
@@ -237,7 +238,7 @@ export function runHubCommand(options) {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (error) {
-      resolve(fail(`python 起不来（${python.path}）：${String(error?.message ?? error)}`));
+      resolve(fail(L("python 起不来（{0}）：{1}", [python.path, String(error?.message ?? error)])));
       return;
     }
 
@@ -281,7 +282,7 @@ export function runHubCommand(options) {
         exitCode: typeof exitCode === 'number' ? exitCode : null,
         signal: signal ?? null,
         elapsedMs: Date.now() - started,
-        text: text.length > maxOutputChars ? `${text.slice(0, maxOutputChars)}\n…（已截断，共 ${text.length} 字符）` : text,
+        text: text.length > maxOutputChars ? L("{0}\n…（已截断，共 {1} 字符）", [text.slice(0, maxOutputChars), text.length]) : text,
         charCount,
         truncated: truncated || text.length > maxOutputChars,
         command,
@@ -293,7 +294,7 @@ export function runHubCommand(options) {
       clearTimeout(timer);
       if (settled) return;
       settled = true;
-      resolve(fail(`spawn 失败：${String(error?.message ?? error)}`));
+      resolve(fail(L("spawn 失败：{0}", [String(error?.message ?? error)])));
     });
     child.on('close', (code, signal) => finish(code, signal));
   });
@@ -306,27 +307,27 @@ export function runHubCommand(options) {
  * @param {{ exitCode:number|null, timedOut:boolean, text:string, timeoutMs:number }} result
  */
 export function describeExit(kind, result) {
-  if (result.timedOut) return `超时（>${Math.round(result.timeoutMs / 1000)}s）已终止，输出可能不完整`;
+  if (result.timedOut) return L("超时（>{0}s）已终止，输出可能不完整", [Math.round(result.timeoutMs / 1000)]);
   if (result.exitCode === 0) {
-    if (kind === 'findings') return 'exit 0：未发现问题';
-    return 'exit 0：完成';
+    if (kind === 'findings') return L("exit 0：未发现问题");
+    return L("exit 0：完成");
   }
   if (kind === 'findings') {
     const findings = (result.text.match(/\[X\]/g) || []).length;
-    return `exit ${result.exitCode}：发现 ${findings} 项问题（非零=有发现，不是命令失败；正文 [X] 行即清单）`;
+    return L("exit {0}：发现 {1} 项问题（非零=有发现，不是命令失败；正文 [X] 行即清单）", [result.exitCode, findings]);
   }
   if (kind === 'check' && result.exitCode === 3) {
     // 2026-12-06：纯值变更（n-cpu-moe 29 -> 31）以前也算 exit 0 → 调用方会说
     // "已是最新、无需写入"，而实际上 apply 会重写 ini。3 就是"有事要做"。
-    return 'exit 3：有待写入的改动（预览在 backup\\preview\\，未写任何文件；确认后点「应用更新（--yes）」）';
+    return L("exit 3：有待写入的改动（预览在 backup\\preview\\，未写任何文件；确认后点「应用更新（--yes）」）");
   }
   if (kind === 'check' && result.exitCode === 2) {
-    return 'exit 2：发现需要确认的新模型（还没写任何文件；确认后点「应用更新」）';
+    return L("exit 2：发现需要确认的新模型（还没写任何文件；确认后点「应用更新」）");
   }
   if (kind === 'apply' && result.exitCode === 2) {
-    return 'exit 2：扫描到还没登记的新模型，写前被拦下，什么都没写（看完「更新预览」的候选参数后点「接受新模型并应用（--accept-new）」，或向导第 3 步）';
+    return L("exit 2：扫描到还没登记的新模型，写前被拦下，什么都没写（看完「更新预览」的候选参数后点「接受新模型并应用（--accept-new）」，或向导第 3 步）");
   }
-  return `exit ${result.exitCode}：命令报错（看正文 / [stderr] 段）`;
+  return L("exit {0}：命令报错（看正文 / [stderr] 段）", [result.exitCode]);
 }
 
 /**
@@ -341,14 +342,14 @@ export function describeExit(kind, result) {
 export function launchLauncher({ root, target }) {
   const meta = TARGET_META[target];
   if (!meta) {
-    return { ok: false, target, error: `未知目标「${target}」；可启动的是 ${LAUNCH_TARGETS.join(' / ')}。` };
+    return { ok: false, target, error: L("未知目标「{0}」；可启动的是 {1}。", [target, LAUNCH_TARGETS.join(' / ')]) };
   }
   if (process.platform !== 'win32') {
-    return { ok: false, target, error: '当前平台不是 Windows：launcher 的 .bat 入口只在 Windows 上可用' };
+    return { ok: false, target, error: L("当前平台不是 Windows：launcher 的 .bat 入口只在 Windows 上可用") };
   }
-  if (!root || !fs.existsSync(root)) return { ok: false, target, error: `launcherRoot 不存在：${root || '(未配置)'}` };
+  if (!root || !fs.existsSync(root)) return { ok: false, target, error: L("launcherRoot 不存在：{0}", [root || L("(未配置)")]) };
   const bat = path.resolve(root, meta.bat);
-  if (!fs.existsSync(bat)) return { ok: false, target, error: `启动脚本不存在：${bat}` };
+  if (!fs.existsSync(bat)) return { ok: false, target, error: L("启动脚本不存在：{0}", [bat]) };
 
   try {
     // shell:true 是必须的：`start` 是 cmd 内建命令。路径已加引号，且 bat 来自固定表。
@@ -369,11 +370,11 @@ export function launchLauncher({ root, target }) {
       bat,
       port: meta.port,
       pid: child.pid ?? null,
-      note: '已在新控制台窗口里启动（与 llama-hub.bat 的启动方式相同）。窗口里的菜单可以正常操作；'
-        + '**关掉那个窗口就是停止服务** —— 本插件不持有该进程，也不会按进程名/pid 去杀。',
+      note: L("已在新控制台窗口里启动（与 llama-hub.bat 的启动方式相同）。窗口里的菜单可以正常操作；")
+        + L("**关掉那个窗口就是停止服务** —— 本插件不持有该进程，也不会按进程名/pid 去杀。"),
     };
   } catch (error) {
-    return { ok: false, target, error: `启动失败：${String(error?.message ?? error)}` };
+    return { ok: false, target, error: L("启动失败：{0}", [String(error?.message ?? error)]) };
   }
 }
 
@@ -385,13 +386,13 @@ export function launchLauncher({ root, target }) {
  */
 export function openWithShell(target) {
   const value = String(target || '').trim();
-  if (!value) return { ok: false, target: value, error: '空目标' };
+  if (!value) return { ok: false, target: value, error: L("空目标") };
   const isUrl = /^https?:\/\//i.test(value);
   if (!isUrl && !path.isAbsolute(value)) {
-    return { ok: false, target: value, error: '只允许 http(s) URL 或绝对路径' };
+    return { ok: false, target: value, error: L("只允许 http(s) URL 或绝对路径") };
   }
-  if (process.platform !== 'win32') return { ok: false, target: value, error: '仅在 Windows 上实现（start）' };
-  if (!isUrl && !fs.existsSync(value)) return { ok: false, target: value, error: `目标不存在：${value}` };
+  if (process.platform !== 'win32') return { ok: false, target: value, error: L("仅在 Windows 上实现（start）") };
+  if (!isUrl && !fs.existsSync(value)) return { ok: false, target: value, error: L("目标不存在：{0}", [value]) };
   try {
     const child = spawn(`start "" "${value}"`, {
       shell: true, detached: true, stdio: 'ignore', windowsHide: false, env: childEnv(),
@@ -399,6 +400,6 @@ export function openWithShell(target) {
     child.unref();
     return { ok: true, target: value };
   } catch (error) {
-    return { ok: false, target: value, error: `打开失败：${String(error?.message ?? error)}` };
+    return { ok: false, target: value, error: L("打开失败：{0}", [String(error?.message ?? error)]) };
   }
 }

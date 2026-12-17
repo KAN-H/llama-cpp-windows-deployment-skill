@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { resolveLauncherRoot } from './launcher.js';
 import { redactDeep } from './redact.js';
+import { L } from './msg.js';
 
 const MAX_TEXT_BYTES = 256 * 1024;
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
@@ -62,7 +63,7 @@ export function readInventory(cfg) {
   if (!info.root) {
     return redactDeep({
       ok: false,
-      error: info.reason || '未配置 launcherRoot',
+      error: info.reason || L("未配置 launcherRoot"),
       code: 'launcher_root_missing',
       generatedAt: new Date().toISOString(),
     });
@@ -217,7 +218,7 @@ export function readFreshness(cfg) {
   if (!info.root) {
     return {
       ok: false, code: 'launcher_root_missing',
-      error: info.reason || '未配置 launcherRoot',
+      error: info.reason || L("未配置 launcherRoot"),
       stale: null, staleMs: null, reason: null, generatedAt,
     };
   }
@@ -227,7 +228,7 @@ export function readFreshness(cfg) {
     return {
       ok: true, overrides, ini: null,
       stale: false, staleMs: null,
-      reason: 'preset-overrides.json 不存在：还没有参数源，无需重建',
+      reason: L("preset-overrides.json 不存在：还没有参数源，无需重建"),
       generatedAt,
     };
   }
@@ -236,7 +237,7 @@ export function readFreshness(cfg) {
     return {
       ok: true, overrides, ini: null,
       stale: true, staleMs: null,
-      reason: 'preset-overrides.json 里没有 ini_path：ini 还没生成过，先跑一次「应用更新（--yes）」',
+      reason: L("preset-overrides.json 里没有 ini_path：ini 还没生成过，先跑一次「应用更新（--yes）」"),
       generatedAt,
     };
   }
@@ -245,7 +246,7 @@ export function readFreshness(cfg) {
     return {
       ok: true, overrides, ini,
       stale: true, staleMs: null, staleBy: 'missing-ini',
-      reason: 'models-config.ini 不存在：先跑一次「应用更新（--yes）」',
+      reason: L("models-config.ini 不存在：先跑一次「应用更新（--yes）」"),
       generatedAt,
     };
   }
@@ -268,7 +269,7 @@ export function readFreshness(cfg) {
       overridesSha256,
       stamp,
       reason: stale
-        ? 'preset-overrides.json 在上次成功重建之后又被改过：这些改动还没重建，Router 仍用旧值'
+        ? L("preset-overrides.json 在上次成功重建之后又被改过：这些改动还没重建，Router 仍用旧值")
         : null,
       generatedAt,
     };
@@ -282,7 +283,7 @@ export function readFreshness(cfg) {
     overridesSha256,
     stamp: null,
     reason: stale
-      ? 'preset-overrides.json 比 models-config.ini 新：写入的改动还没重建，Router 仍用旧值'
+      ? L("preset-overrides.json 比 models-config.ini 新：写入的改动还没重建，Router 仍用旧值")
       : null,
     generatedAt,
   };
@@ -295,18 +296,18 @@ export function readFreshness(cfg) {
  */
 export function readIni(cfg) {
   const info = layout(cfg);
-  if (!info.root) return { ok: false, error: info.reason || '未配置 launcherRoot', code: 'launcher_root_missing' };
+  if (!info.root) return { ok: false, error: info.reason || L("未配置 launcherRoot"), code: 'launcher_root_missing' };
   const overrides = readJson(path.join(info.launcherDir, 'preset-overrides.json')) || {};
   const iniPath = typeof overrides.ini_path === 'string' ? overrides.ini_path.trim() : '';
-  if (!iniPath) return { ok: false, error: 'preset-overrides.json 里没有 ini_path：先跑一次「应用更新」生成 ini', code: 'ini_path_missing' };
-  if (!path.isAbsolute(iniPath)) return { ok: false, error: `ini_path 不是绝对路径：${iniPath}`, code: 'ini_path_invalid' };
+  if (!iniPath) return { ok: false, error: L("preset-overrides.json 里没有 ini_path：先跑一次「应用更新」生成 ini"), code: 'ini_path_missing' };
+  if (!path.isAbsolute(iniPath)) return { ok: false, error: L("ini_path 不是绝对路径：{0}", [iniPath]), code: 'ini_path_invalid' };
   let stat;
   try {
     stat = fs.statSync(iniPath);
   } catch (error) {
-    return { ok: false, error: `读不到 ${iniPath}（${String(error?.code ?? error?.message ?? error)}）`, code: 'ini_missing' };
+    return { ok: false, error: L("读不到 {0}（{1}）", [iniPath, String(error?.code ?? error?.message ?? error)]), code: 'ini_missing' };
   }
-  if (!stat.isFile()) return { ok: false, error: `不是文件：${iniPath}`, code: 'ini_not_file' };
+  if (!stat.isFile()) return { ok: false, error: L("不是文件：{0}", [iniPath]), code: 'ini_not_file' };
   const readBytes = Math.min(stat.size, MAX_TEXT_BYTES);
   const handle = fs.openSync(iniPath, 'r');
   let text = '';
@@ -334,25 +335,25 @@ export function readIni(cfg) {
  */
 export function readDoc(cfg, name) {
   const info = layout(cfg);
-  if (!info.root) return { ok: false, error: info.reason || '未配置 launcherRoot', code: 'launcher_root_missing' };
+  if (!info.root) return { ok: false, error: info.reason || L("未配置 launcherRoot"), code: 'launcher_root_missing' };
   const requested = String(name || '').trim();
-  if (!requested) return { ok: false, error: '缺少 name（文档文件名）', code: 'bad_request' };
+  if (!requested) return { ok: false, error: L("缺少 name（文档文件名）"), code: 'bad_request' };
   // 只接受纯文件名：拒绝目录分隔符、..、盘符、控制字符。
   if (requested !== path.basename(requested) || /[\\/:*?"<>|\u0000-\u001f]/.test(requested) || requested.startsWith('.')) {
-    return { ok: false, error: `非法文档名：${requested}`, code: 'bad_name' };
+    return { ok: false, error: L("非法文档名：{0}", [requested]), code: 'bad_name' };
   }
   if (!VIEWABLE_EXT.has(path.extname(requested).toLowerCase())) {
-    return { ok: false, error: `只支持查看 ${[...VIEWABLE_EXT].join(' / ')} 文件`, code: 'bad_ext' };
+    return { ok: false, error: L("只支持查看 {0} 文件", [[...VIEWABLE_EXT].join(' / ')]), code: 'bad_ext' };
   }
   const file = path.join(info.docsDir, requested);
-  if (path.dirname(file) !== info.docsDir) return { ok: false, error: '路径越界', code: 'bad_name' };
+  if (path.dirname(file) !== info.docsDir) return { ok: false, error: L("路径越界"), code: 'bad_name' };
   let stat;
   try {
     stat = fs.statSync(file);
   } catch (error) {
-    return { ok: false, error: `读不到 ${requested}（${String(error?.code ?? error?.message ?? error)}）`, code: 'doc_missing' };
+    return { ok: false, error: L("读不到 {0}（{1}）", [requested, String(error?.code ?? error?.message ?? error)]), code: 'doc_missing' };
   }
-  if (!stat.isFile()) return { ok: false, error: `不是文件：${requested}`, code: 'doc_not_file' };
+  if (!stat.isFile()) return { ok: false, error: L("不是文件：{0}", [requested]), code: 'doc_not_file' };
   const readBytes = Math.min(stat.size, MAX_TEXT_BYTES);
   const handle = fs.openSync(file, 'r');
   let text = '';

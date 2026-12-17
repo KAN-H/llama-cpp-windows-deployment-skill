@@ -98,8 +98,12 @@ removed.
 
 ## 9. Notes & known boundaries / 备注与已知边界
 
-- Backend-supplied descriptive text (capability notes, probe warnings, model
-  notes, logs/docs) is shown as returned, not translated in the client.
+- Launcher-owned data (CLI stdout, launcher logs, docs content, model notes in
+  `preset-overrides.json`, registry menu labels, router-knob help) is shown as
+  returned in the language the launcher wrote. Plugin UI strings and
+  plugin-generated server messages are bilingual via `lib/msg.js` +
+  `lib/server-en.json` (`x-llamacpp-lang`); verify a live language switch in
+  Settings before signing off.
 - `nvidia-smi` per-process VRAM can report `[N/A]` on Windows WDDM; total GPU
   memory before/during/after is the release check in that case.
 - <other observations>

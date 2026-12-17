@@ -16,6 +16,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { childEnv, resolveLauncherRoot, TARGET_META, targetAvailable } from './launcher.js';
+import { L } from './msg.js';
 
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const LAUNCH_DIR = path.join(PLUGIN_DIR, '..', 'local', 'launch');
@@ -44,7 +45,7 @@ function answersForEntry(entry) {
 export function readLaunchMenus(cfg) {
   const root = resolveLauncherRoot(cfg.launcherRoot).root;
   if (!root) {
-    return { ok: false, code: 'launcher_root_missing', error: '未配置 launcherRoot，读不到菜单结构。', targets: [] };
+    return { ok: false, code: 'launcher_root_missing', error: L("未配置 launcherRoot，读不到菜单结构。"), targets: [] };
   }
   const registryPath = path.join(root, REGISTRY_REL);
   let registry;
@@ -53,7 +54,7 @@ export function readLaunchMenus(cfg) {
   } catch (error) {
     return {
       ok: false, code: 'registry_missing',
-      error: `读不到 ${registryPath}（${error?.code ?? error?.message ?? error}）`,
+      error: L("读不到 {0}（{1}）", [registryPath, error?.code ?? error?.message ?? error]),
       targets: [],
     };
   }
@@ -70,14 +71,14 @@ export function readLaunchMenus(cfg) {
     return {
       key,
       port: meta.port,
-      label: meta.label,
+      label: L(meta.label),
       script: entry?.script || path.basename(meta.bat),
       encoding: entry?.encoding || null,
       interactive: true,
       available,
       entries: entries.map((item, index) => ({
         n: index + 1,
-        label: String(item?.label || item?.goto || `项目 ${index + 1}`),
+        label: String(item?.label || item?.goto || L("项目 {0}", [index + 1])),
         goto: item?.goto || null,
         answers: answersForEntry(item),
       })),
@@ -87,7 +88,7 @@ export function readLaunchMenus(cfg) {
   });
   const usable = targets.filter((item) => {
     if (item.available !== false) return true;
-    skipped.push({ key: item.key, script: item.script, reason: '启动脚本不存在（该目标已废弃）' });
+    skipped.push({ key: item.key, script: item.script, reason: L("启动脚本不存在（该目标已废弃）") });
     return false;
   });
   return {
@@ -100,7 +101,7 @@ export function readLaunchMenus(cfg) {
     skipped,
     // 非交互目标也列出来，前端统一渲染（没有 entries）。
     staticTargets: Object.keys(TARGET_META).filter((key) => MENU_TARGETS.indexOf(key) < 0).map((key) => ({
-      key, port: TARGET_META[key].port, label: TARGET_META[key].label,
+      key, port: TARGET_META[key].port, label: L(TARGET_META[key].label),
       script: path.basename(TARGET_META[key].bat), interactive: Boolean(TARGET_META[key].interactive),
       available: targetAvailable(root, key),
     })),
@@ -141,17 +142,17 @@ export function buildLaunchWrapper({ choice, answers, exitChoice }) {
  */
 export function launchWithChoice({ root, target, choice, label, exitChoice, answers, bat }) {
   const meta = TARGET_META[target];
-  if (!meta) return { ok: false, code: 'target_unknown', error: `未知启动目标：${target}` };
+  if (!meta) return { ok: false, code: 'target_unknown', error: L("未知启动目标：{0}", [target]) };
   if (MENU_TARGETS.indexOf(target) < 0) {
-    return { ok: false, code: 'target_not_interactive', error: `${target} 没有交互菜单，请用普通「启动」。` };
+    return { ok: false, code: 'target_not_interactive', error: L("{0} 没有交互菜单，请用普通「启动」。", [target]) };
   }
   const n = Math.trunc(Number(choice));
-  if (!Number.isFinite(n) || n < 1) return { ok: false, code: 'choice_invalid', error: '选择项必须是正整数。' };
+  if (!Number.isFinite(n) || n < 1) return { ok: false, code: 'choice_invalid', error: L("选择项必须是正整数。") };
   if (process.platform !== 'win32') {
-    return { ok: false, code: 'platform_unsupported', error: '启动器的 .bat 菜单只在 Windows 上可用。' };
+    return { ok: false, code: 'platform_unsupported', error: L("启动器的 .bat 菜单只在 Windows 上可用。") };
   }
   const batPath = path.resolve(bat || path.resolve(root, meta.bat));
-  if (!fs.existsSync(batPath)) return { ok: false, code: 'bat_missing', error: `启动脚本不存在：${batPath}` };
+  if (!fs.existsSync(batPath)) return { ok: false, code: 'bat_missing', error: L("启动脚本不存在：{0}", [batPath]) };
 
   const wrapper = buildLaunchWrapper({
     choice: n,
@@ -164,7 +165,7 @@ export function launchWithChoice({ root, target, choice, label, exitChoice, answ
     wrapperPath = path.join(LAUNCH_DIR, `${target}-${n}-${Date.now()}.cmd`);
     fs.writeFileSync(wrapperPath, wrapper.content, 'ascii');
   } catch (error) {
-    return { ok: false, code: 'wrapper_write_failed', error: `写启动包装失败：${String(error?.message ?? error)}` };
+    return { ok: false, code: 'wrapper_write_failed', error: L("写启动包装失败：{0}", [String(error?.message ?? error)]) };
   }
   try {
     // env: childEnv() 与 launchLauncher 同理 —— 摘掉 NoDefaultCurrentDirectoryInExePath，
@@ -187,10 +188,10 @@ export function launchWithChoice({ root, target, choice, label, exitChoice, answ
       bat: batPath,
       wrapper: wrapperPath,
       feed: wrapper.feed,
-      note: '已在新控制台窗口里启动所选菜单项（脚本自己的检查/横幅/参数/pause 全部照跑）。'
-        + '关掉那个窗口 = 停止该服务；插件不持有该进程。',
+      note: L("已在新控制台窗口里启动所选菜单项（脚本自己的检查/横幅/参数/pause 全部照跑）。")
+        + L("关掉那个窗口 = 停止该服务；插件不持有该进程。"),
     };
   } catch (error) {
-    return { ok: false, code: 'launch_failed', error: `启动失败：${String(error?.message ?? error)}` };
+    return { ok: false, code: 'launch_failed', error: L("启动失败：{0}", [String(error?.message ?? error)]) };
   }
 }

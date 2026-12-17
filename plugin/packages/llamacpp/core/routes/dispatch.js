@@ -6,6 +6,8 @@
  * body limits and status mapping therefore exist once.
  */
 import { redactDeep } from '../../lib/redact.js';
+import { normalizeLang } from '../../lib/i18n.js';
+import { runWithLang } from '../../lib/msg.js';
 import { hasActionHeader, isSameOrigin, REQUIRED_HEADER } from './guards.js';
 import { actionStatus, paramStatus } from './registry.js';
 
@@ -84,6 +86,14 @@ function queryOf(req) {
   }
 }
 
+/** Request language: explicit `x-llamacpp-lang` header, else `?lang=`, else zh. */
+function requestLang(req) {
+  const raw = req.headers ? req.headers['x-llamacpp-lang'] : undefined;
+  const fromHeader = Array.isArray(raw) ? raw[0] : raw;
+  const fromQuery = queryOf(req).get('lang');
+  return normalizeLang(fromHeader || fromQuery) || 'zh';
+}
+
 /**
  * @param {object} core createCore() result
  * @param {object} spec ROUTE_SPECS entry
@@ -92,6 +102,10 @@ function queryOf(req) {
  * @param {{ token?: string, params?: Record<string, string> }} [options] token = '' disables the token check (DSH relies on its own origin+header guards)
  */
 export async function handleRequest(core, spec, req, res, options = {}) {
+  return runWithLang(requestLang(req), () => handleRequestInner(core, spec, req, res, options));
+}
+
+async function handleRequestInner(core, spec, req, res, options = {}) {
   const token = String(options.token || '');
   const params = options.params && typeof options.params === 'object' ? options.params : {};
   try {

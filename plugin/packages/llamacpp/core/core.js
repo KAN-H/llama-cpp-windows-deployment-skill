@@ -50,6 +50,7 @@ import {
 import { compareMetrics } from '../lib/metrics/compare.js';
 import { readOverridesTuning } from '../lib/metrics/overrides.js';
 import { createMetricsStore } from '../lib/metrics/store.js';
+import { L, currentLang, localizeDeep } from '../lib/msg.js';
 
 const STATUS_CACHE_MS = 1500;
 
@@ -125,9 +126,14 @@ export function createCore(options = {}) {
   const rootInfo = () => deps.resolveLauncherRoot(cfg.launcherRoot);
   const root = () => rootInfo().root;
 
-  let cache = { at: 0, payload: null };
-  let pending = null;
+  // Probe payloads contain localized display strings, so each language keeps
+  // its own cache bucket (and its own in-flight probe).
+  let statusCaches = new Map();
   let applyChain = Promise.resolve();
+
+  function invalidateStatusCache() {
+    statusCaches = new Map();
+  }
 
   /** Uniform failure: handlers resolve rather than reject, so adapters stay thin. */
   async function safe(run) {
@@ -142,7 +148,9 @@ export function createCore(options = {}) {
 
   function capabilities() {
     const r = root();
-    return {
+    // Tables in lib/capabilities.js and lib/launcher.js are module constants
+    // (evaluated at import), so they are localized here, per request.
+    return localizeDeep({
       allowLaunch: cfg.allowLaunch,
       allowLauncherWrites: cfg.allowLauncherWrites,
       launchTargets: LAUNCH_TARGETS.map((key) => ({
@@ -182,7 +190,7 @@ export function createCore(options = {}) {
       },
       stop: { enabled: cfg.allowLaunch },
       ports: cfg.ports,
-    };
+    });
   }
 
   function paramsFreshness() {
@@ -245,6 +253,27 @@ export function createCore(options = {}) {
     }
   }
 
+  /**
+   * Launcher params JSON carries a small fixed vocabulary of tunable labels
+   * (the launcher's TUNABLE table). Translate the labels the panel renders;
+   * unknown labels pass through unchanged.
+   */
+  function localizeLauncherParamsData(data) {
+    if (!data || !Array.isArray(data.models)) return data;
+    return {
+      ...data,
+      models: data.models.map((model) => ({
+        ...model,
+        tunables: Array.isArray(model.tunables)
+          ? model.tunables.map((tunable) => ({
+            ...tunable,
+            label: typeof tunable.label === 'string' ? L(tunable.label) : tunable.label,
+          }))
+          : model.tunables,
+      })),
+    };
+  }
+
   async function runReadAction(action) {
     const spec = READ_ACTIONS[action];
     if (!spec) throw new Error(`unsupported read action: ${action}`);
@@ -260,11 +289,11 @@ export function createCore(options = {}) {
     const contractError = action === 'params-json' ? incompatibleLauncherOption(result, spec.args) : null;
     const verdict = contractError?.error || result.error || describeExit(spec.kind, { ...result, timeoutMs: cfg.timeoutMs });
     log(`action=${action} exit=${result.exitCode} timedOut=${result.timedOut} ms=${result.elapsedMs}`);
-    const data = spec.json ? parseJsonOutput(result.text) : undefined;
+    const data = spec.json ? localizeLauncherParamsData(parseJsonOutput(result.text)) : undefined;
     return {
       type: 'command',
       action,
-      title: spec.title,
+      title: L(spec.title),
       ok: result.ok,
       exitCode: result.exitCode,
       timedOut: result.timedOut,
@@ -306,7 +335,7 @@ export function createCore(options = {}) {
     return {
       type: 'command',
       action,
-      title: spec.title,
+      title: L(spec.title),
       ok: result.ok,
       exitCode: result.exitCode,
       timedOut: result.timedOut,
@@ -352,20 +381,27 @@ export function createCore(options = {}) {
 
   async function getStatus() {
     return safe(async () => {
-      const now = Date.now();
-      if (cache.payload && now - cache.at < STATUS_CACHE_MS) {
-        return { ok: true, status: { ...cache.payload, capabilities: capabilities() } };
+      const lang = currentLang();
+      let bucket = statusCaches.get(lang);
+      if (!bucket) {
+        bucket = { at: 0, payload: null, pending: null };
+        statusCaches.set(lang, bucket);
       }
-      if (!pending) {
+      const now = Date.now();
+      if (bucket.payload && now - bucket.at < STATUS_CACHE_MS) {
+        return { ok: true, status: { ...bucket.payload, capabilities: capabilities() } };
+      }
+      if (!bucket.pending) {
         const probe = typeof given.probe === 'function' ? given.probe : (c) => deps.collectStatus(c);
-        pending = (async () => ({ ...(await probe(cfg)), params: paramsFreshness() }))();
+        bucket.pending = (async () => ({ ...(await probe(cfg)), params: paramsFreshness() }))();
       }
       try {
-        const payload = await pending;
-        cache = { at: Date.now(), payload };
+        const payload = await bucket.pending;
+        bucket.at = Date.now();
+        bucket.payload = payload;
         return { ok: true, status: { ...payload, capabilities: capabilities() } };
       } finally {
-        pending = null;
+        bucket.pending = null;
       }
     });
   }
@@ -445,7 +481,7 @@ export function createCore(options = {}) {
 
   async function applyParamWithRebuild(payload) {
     const result = await deps.applyParamAndRebuild(cfg, payload, { runRebuild: () => runWriteAction('apply') });
-    cache = { at: 0, payload: null };
+    invalidateStatusCache();
     const freshness = paramsFreshness();
     const rebuild = result.rebuild ? {
       ok: result.rebuild.ok === true,
@@ -466,7 +502,7 @@ export function createCore(options = {}) {
       }
       if (payload.rebuild === true) return serializeApply(() => applyParamWithRebuild(payload));
       const result = await deps.applyParamChange(cfg, payload);
-      if (result.ok) cache = { at: 0, payload: null };
+      if (result.ok) invalidateStatusCache();
       const freshness = result.ok ? paramsFreshness() : null;
       const pendingRebuild = Boolean(freshness && freshness.stale === true);
       log(`param-apply rel=${payload.rel ?? '-'} key=${payload.key ?? '-'} ok=${result.ok}`);
@@ -711,7 +747,7 @@ export function createCore(options = {}) {
           assets: result.assets ?? [],
           installedAt: new Date().toISOString(),
         });
-        cache = { at: 0, payload: null };
+        invalidateStatusCache();
         return result;
       },
       'build-llamacpp': async ({ input, signal, progress, log: jobLog }) => {
@@ -729,7 +765,7 @@ export function createCore(options = {}) {
           variant: result.variant ?? null,
           installedAt: new Date().toISOString(),
         });
-        cache = { at: 0, payload: null };
+        invalidateStatusCache();
         return result;
       },
       'install-payload': async ({ input, progress, log: jobLog }) => {
@@ -740,14 +776,14 @@ export function createCore(options = {}) {
           force: input?.force === true,
         });
         if (result.ok !== true) {
-          const failure = new Error(result.error || '安装启动器载荷失败');
+          const failure = new Error(result.error || L("安装启动器载荷失败"));
           failure.code = result.code || 'install_payload_failed';
           failure.detail = result;
           throw failure;
         }
         jobLog(`payload ${result.changed?.length ?? 0} changed, ${result.unchanged?.length ?? 0} unchanged`);
         progress({ phase: 'done', pct: 99 });
-        cache = { at: 0, payload: null };
+        invalidateStatusCache();
         return result;
       },
       'apply-update': async ({ progress, log: jobLog }) => {
@@ -762,11 +798,11 @@ export function createCore(options = {}) {
           maxOutputChars: Math.max(cfg.maxOutputChars, 60000),
         });
         const fail = (what, result, lines) => {
-          const failure = new Error(`${what}失败（exit ${result.exitCode ?? 'null'}）：${lines[0] || result.error || '无输出'}`);
+          const failure = new Error(L("{0}失败（exit {1}）：{2}", [what, result.exitCode ?? 'null', lines[0] || result.error || L("无输出")]));
           failure.code = result.exitCode === 2 ? 'needs_confirm' : 'apply_update_failed';
           failure.hint = result.exitCode === 2
-            ? '启动器要求确认新模型或缺少模型目录（DEC-001）：确认已导入模型、--chat 指向模型目录后重试。'
-            : '查看作业日志最后几行（常见：模型目录权限、载荷不是最新版、缺少启动器模板）。';
+            ? L("启动器要求确认新模型或缺少模型目录（DEC-001）：确认已导入模型、--chat 指向模型目录后重试。")
+            : L("查看作业日志最后几行（常见：模型目录权限、载荷不是最新版、缺少启动器模板）。");
           failure.detail = { exitCode: result.exitCode, tail: lines.slice(-15).join('\n') };
           throw failure;
         };
@@ -784,16 +820,16 @@ export function createCore(options = {}) {
           const extracted = await runStep(['--extract', '--chat', chatDir]);
           const extractLines = String(extracted.text || '').split(/\r?\n/).filter((line) => line.trim());
           for (const line of extractLines.slice(-20)) jobLog(line);
-          if (!extracted.ok) fail('引导启动器注册表（--extract）', extracted, extractLines);
+          if (!extracted.ok) fail(L("引导启动器注册表（--extract）"), extracted, extractLines);
         }
 
         progress({ phase: 'update', pct: 40 });
         const result = await runStep([...APPLY_UPDATE_ARGS, '--chat', chatDir]);
         const lines = String(result.text || '').split(/\r?\n/).filter((line) => line.trim());
         for (const line of lines.slice(-40)) jobLog(line);
-        if (!result.ok) fail('更新启动器 / 生成 models-config.ini ', result, lines);
+        if (!result.ok) fail(L("更新启动器 / 生成 models-config.ini "), result, lines);
         progress({ phase: 'done', pct: 99 });
-        cache = { at: 0, payload: null };
+        invalidateStatusCache();
         return {
           ok: true, exitCode: result.exitCode, elapsedMs: result.elapsedMs,
           extracted: needsExtract, chatDir, tail: lines.slice(-15).join('\n'),
@@ -817,16 +853,16 @@ export function createCore(options = {}) {
   /** Validate + permission-gate a setup job, then enqueue it. Plain result, no throw. */
   function submitSetupJob(kind, rawInput) {
     if (!SETUP_JOB_KINDS.includes(kind)) {
-      return { ok: false, code: 'job_kind_unknown', error: `不支持的作业类型：${kind || '(空)'}` };
+      return { ok: false, code: 'job_kind_unknown', error: L("不支持的作业类型：{0}", [kind || L("(空)")]) };
     }
     if (!cfg.allowLauncherWrites) {
       return { ok: false, code: 'write_disabled', error: `allowLauncherWrites=false: refusing to run ${kind}` };
     }
-    if (!root()) return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    if (!root()) return { ok: false, code: 'launcher_root_missing', error: L("没有配置部署目录（launcherRoot）") };
     if (kind === 'download-llamacpp') {
       const jobInput = pickFields(rawInput, ['variant', 'build']);
       if (jobInput.variant !== undefined && !['auto', 'cpu', 'cuda'].includes(jobInput.variant)) {
-        return { ok: false, code: 'bad_request', error: 'variant 只能是 auto / cpu / cuda' };
+        return { ok: false, code: 'bad_request', error: L("variant 只能是 auto / cpu / cuda") };
       }
       if (jobInput.build !== undefined) jobInput.build = String(jobInput.build);
       return { ok: true, job: ensureJobs().submit(kind, jobInput) };
@@ -836,11 +872,11 @@ export function createCore(options = {}) {
       if (!jobInput.sourceDir && !jobInput.importFrom) {
         return {
           ok: false, code: 'bad_request',
-          error: '需要 sourceDir（llama.cpp 源码目录）或 importFrom（已有 llama-server.exe 所在目录）',
+          error: L("需要 sourceDir（llama.cpp 源码目录）或 importFrom（已有 llama-server.exe 所在目录）"),
         };
       }
       if (jobInput.variant !== undefined && !['cpu', 'cuda'].includes(jobInput.variant)) {
-        return { ok: false, code: 'bad_request', error: 'variant 只能是 cpu / cuda' };
+        return { ok: false, code: 'bad_request', error: L("variant 只能是 cpu / cuda") };
       }
       return { ok: true, job: ensureJobs().submit(kind, jobInput) };
     }
@@ -882,17 +918,17 @@ export function createCore(options = {}) {
 
   const getJob = (input) => safe(async () => {
     const id = jobIdOf(input);
-    if (!id) return { ok: false, code: 'bad_request', error: '缺少作业 id' };
-    if (!JOB_ID_RE.test(id)) return { ok: false, code: 'bad_request', error: '作业 id 非法' };
+    if (!id) return { ok: false, code: 'bad_request', error: L("缺少作业 id") };
+    if (!JOB_ID_RE.test(id)) return { ok: false, code: 'bad_request', error: L("作业 id 非法") };
     const job = ensureJobs().get(id);
-    if (!job) return { ok: false, code: 'not_found', error: `找不到作业：${id}` };
+    if (!job) return { ok: false, code: 'not_found', error: L("找不到作业：{0}", [id]) };
     return { ok: true, job };
   });
 
   const cancelJob = (input) => safe(async () => {
     const id = jobIdOf(input);
-    if (!id) return { ok: false, code: 'bad_request', error: '缺少作业 id' };
-    if (!JOB_ID_RE.test(id)) return { ok: false, code: 'bad_request', error: '作业 id 非法' };
+    if (!id) return { ok: false, code: 'bad_request', error: L("缺少作业 id") };
+    if (!JOB_ID_RE.test(id)) return { ok: false, code: 'bad_request', error: L("作业 id 非法") };
     const result = ensureJobs().cancel(id);
     log(`job cancel id=${id} ok=${result.ok}`);
     return result;
@@ -900,11 +936,11 @@ export function createCore(options = {}) {
 
   const getJobLog = (input) => safe(async () => {
     const id = jobIdOf(input);
-    if (!id) return { ok: false, code: 'bad_request', error: '缺少作业 id' };
-    if (!JOB_ID_RE.test(id)) return { ok: false, code: 'bad_request', error: '作业 id 非法' };
+    if (!id) return { ok: false, code: 'bad_request', error: L("缺少作业 id") };
+    if (!JOB_ID_RE.test(id)) return { ok: false, code: 'bad_request', error: L("作业 id 非法") };
     const runner = ensureJobs();
     const job = runner.get(id);
-    if (!job) return { ok: false, code: 'not_found', error: `找不到作业：${id}` };
+    if (!job) return { ok: false, code: 'not_found', error: L("找不到作业：{0}", [id]) };
     const rawTail = Math.trunc(Number(queryValue(input?.query, 'tail')));
     const tail = Number.isFinite(rawTail) && rawTail > 0 ? Math.min(rawTail, 2000) : 200;
     const logResult = runner.readLog(id, tail);
@@ -961,7 +997,7 @@ export function createCore(options = {}) {
   const installPayloadAction = (input) => safe(async () => {
     const payload = input && typeof input === 'object' ? input : {};
     const r = root();
-    if (!r) return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    if (!r) return { ok: false, code: 'launcher_root_missing', error: L("没有配置部署目录（launcherRoot）") };
     if (payload.apply !== true) {
       const plan = deps.installPayload({ launcherRoot: r, apply: false });
       log(`setup install-payload dry-run ok=${plan.ok} conflicts=${plan.conflicts?.length ?? 0}`);
@@ -977,7 +1013,7 @@ export function createCore(options = {}) {
     const apply = payload.apply === true;
     const profilePath = String(payload.profilePath || cfg.profilePath || '').trim();
     if (!profilePath) {
-      return { ok: false, code: 'bad_request', error: '缺少 profilePath（DSH profile 的 cordis.patch.yml 路径）' };
+      return { ok: false, code: 'bad_request', error: L("缺少 profilePath（DSH profile 的 cordis.patch.yml 路径）") };
     }
     if (apply && !cfg.allowLauncherWrites) {
       return { ok: false, code: 'write_disabled', error: 'allowLauncherWrites=false: refusing to modify the DSH profile' };
@@ -992,9 +1028,9 @@ export function createCore(options = {}) {
   const importModelAction = (input) => safe(async () => {
     const payload = input && typeof input === 'object' ? input : {};
     const r = root();
-    if (!r) return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    if (!r) return { ok: false, code: 'launcher_root_missing', error: L("没有配置部署目录（launcherRoot）") };
     const source = typeof payload.source === 'string' ? payload.source.trim() : '';
-    if (!source) return { ok: false, code: 'bad_request', error: '缺少 source（GGUF 文件或包含它的目录）' };
+    if (!source) return { ok: false, code: 'bad_request', error: L("缺少 source（GGUF 文件或包含它的目录）") };
     const explicitChatDir = typeof payload.chatDir === 'string' ? payload.chatDir.trim() : '';
     const chatDir = explicitChatDir || deps.readChatDir(r);
     if (payload.plan === true) {
@@ -1011,13 +1047,13 @@ export function createCore(options = {}) {
   const startRouter = (input) => safe(async () => {
     if (!cfg.allowLaunch) return { ok: false, code: 'launch_disabled', error: 'allowLaunch=false: refusing to start the Router' };
     const r = root();
-    if (!r) return { ok: false, code: 'launcher_root_missing', error: '没有配置部署目录（launcherRoot）' };
+    if (!r) return { ok: false, code: 'launcher_root_missing', error: L("没有配置部署目录（launcherRoot）") };
     const payload = input && typeof input === 'object' ? input : {};
     const port = payload.port === undefined ? cfg.ports.router : Math.trunc(Number(payload.port));
-    if (!(port > 0 && port < 65536)) return { ok: false, code: 'bad_port', error: `端口无效：${payload.port}` };
+    if (!(port > 0 && port < 65536)) return { ok: false, code: 'bad_port', error: L("端口无效：{0}", [payload.port]) };
     const host = payload.host === undefined ? '127.0.0.1' : String(payload.host);
     if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
-      return { ok: false, code: 'bad_request', error: 'Router 只允许绑定回环地址（127.0.0.1 / localhost / ::1）' };
+      return { ok: false, code: 'bad_request', error: L("Router 只允许绑定回环地址（127.0.0.1 / localhost / ::1）") };
     }
     const hostForUrl = host === 'localhost' ? '127.0.0.1' : (host.includes(':') ? `[${host}]` : host);
     const baseUrl = `http://${hostForUrl}:${port}`;
@@ -1034,7 +1070,7 @@ export function createCore(options = {}) {
       { probePort: deps.probePort, waitHealth: deps.waitHealth, killTree: deps.killTree },
     );
     log(`setup start-router port=${port} ok=${result.ok}`);
-    if (result.ok) cache = { at: 0, payload: null };
+    if (result.ok) invalidateStatusCache();
     return result;
   });
 
@@ -1047,15 +1083,16 @@ export function createCore(options = {}) {
     return metricsStore;
   }
 
-  let hwPromise = null;
+  const hwPromises = new Map();
 
   function hwInfo() {
-    if (!hwPromise) {
-      hwPromise = Promise.resolve()
+    const lang = currentLang();
+    if (!hwPromises.has(lang)) {
+      hwPromises.set(lang, Promise.resolve()
         .then(() => deps.detectEnvironment({ launcherRoot: root(), ports: {} }))
-        .catch(() => null);
+        .catch(() => null));
     }
-    return hwPromise;
+    return hwPromises.get(lang);
   }
 
   /** After a real smoke request: collect the live picture and store one record. */
@@ -1156,7 +1193,7 @@ export function createCore(options = {}) {
     if (!base) {
       return {
         ok: false, code: 'bad_request',
-        error: 'routerBase 只允许回环 http 地址（127.0.0.1 / localhost / ::1）',
+        error: L("routerBase 只允许回环 http 地址（127.0.0.1 / localhost / ::1）"),
       };
     }
     const key = await resolveRouterKey();

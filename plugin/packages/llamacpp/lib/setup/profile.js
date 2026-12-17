@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseYamlLite, YamlLiteError } from './yaml-lite.js';
+import { L } from '../msg.js';
 
 export const SUITE_BUNDLE = '@kan-h/dsh-llamacpp-suite';
 
@@ -35,13 +36,13 @@ function sha256Text(text) {
  * are accepted; anything else is rejected rather than serialized loosely.
  */
 export function renderInsertBlock(rows = DEFAULT_APPEND_ROWS) {
-  if (!Array.isArray(rows) || rows.length === 0) throw new Error('rows 必须是非空数组');
+  if (!Array.isArray(rows) || rows.length === 0) throw new Error(L("rows 必须是非空数组"));
   const lines = ['- insert:'];
   for (const row of rows) {
     const id = String(row?.id ?? '');
     const name = String(row?.name ?? '');
-    if (!ID_RE.test(id)) throw new Error(`非法行 id：${id}`);
-    if (!NAME_RE.test(name)) throw new Error(`非法插件名：${name}`);
+    if (!ID_RE.test(id)) throw new Error(L("非法行 id：{0}", [id]));
+    if (!NAME_RE.test(name)) throw new Error(L("非法插件名：{0}", [name]));
     const config = row?.config === undefined ? {} : row.config;
     lines.push(`    - id: ${id}`);
     lines.push(`      name: '${name}'`);
@@ -53,12 +54,12 @@ export function renderInsertBlock(rows = DEFAULT_APPEND_ROWS) {
 function validatePatchDocument(parsed) {
   if (parsed === null) return { ok: true, value: [] };
   if (!Array.isArray(parsed)) {
-    return { ok: false, error: 'cordis.patch.yml 顶层必须是 YAML 数组（loader patch entries）' };
+    return { ok: false, error: L("cordis.patch.yml 顶层必须是 YAML 数组（loader patch entries）") };
   }
   for (let i = 0; i < parsed.length; i += 1) {
     const entry = parsed[i];
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      return { ok: false, error: `第 ${i + 1} 个 patch 条目必须是映射` };
+      return { ok: false, error: L("第 {0} 个 patch 条目必须是映射", [i + 1]) };
     }
   }
   return { ok: true, value: parsed };
@@ -104,12 +105,12 @@ export function findProfileConflicts(parsed, rows, manifestPath) {
   const manifest = readManifestStrings(manifestPath);
   const conflicts = [];
   for (const row of rows) {
-    if (ids.has(row.id)) conflicts.push({ type: 'id', value: row.id, message: `profile 已存在 id 为 ${row.id} 的条目` });
-    if (names.has(row.name)) conflicts.push({ type: 'name', value: row.name, message: `profile 已存在插件 ${row.name}` });
-    if (manifest.has(row.name)) conflicts.push({ type: 'bundle', value: row.name, message: `profile 已依赖同名 bundle ${row.name}` });
+    if (ids.has(row.id)) conflicts.push({ type: 'id', value: row.id, message: L("profile 已存在 id 为 {0} 的条目", [row.id]) });
+    if (names.has(row.name)) conflicts.push({ type: 'name', value: row.name, message: L("profile 已存在插件 {0}", [row.name]) });
+    if (manifest.has(row.name)) conflicts.push({ type: 'bundle', value: row.name, message: L("profile 已依赖同名 bundle {0}", [row.name]) });
   }
   if (manifest.has(SUITE_BUNDLE)) {
-    conflicts.push({ type: 'bundle', value: SUITE_BUNDLE, message: `profile 已依赖套件包 ${SUITE_BUNDLE}` });
+    conflicts.push({ type: 'bundle', value: SUITE_BUNDLE, message: L("profile 已依赖套件包 {0}", [SUITE_BUNDLE]) });
   }
   return conflicts;
 }
@@ -153,7 +154,7 @@ function parseDocument(text, parse) {
 export function planProfileAppend(options) {
   const { profilePath, rows = DEFAULT_APPEND_ROWS, manifestPath, parse = parseYamlLite } = options;
   if (!profilePath || typeof profilePath !== 'string') {
-    return { ok: false, code: 'bad_request', error: '缺少 profilePath（profile 的 cordis.patch.yml 路径）' };
+    return { ok: false, code: 'bad_request', error: L("缺少 profilePath（profile 的 cordis.patch.yml 路径）") };
   }
   let existed = false;
   let before = '';
@@ -162,7 +163,7 @@ export function planProfileAppend(options) {
     existed = true;
   } catch (error) {
     if (error?.code !== 'ENOENT') {
-      return { ok: false, code: 'profile_read_failed', error: `读不到 ${profilePath}：${String(error?.message ?? error)}` };
+      return { ok: false, code: 'profile_read_failed', error: L("读不到 {0}：{1}", [profilePath, String(error?.message ?? error)]) };
     }
   }
   let document;
@@ -172,16 +173,16 @@ export function planProfileAppend(options) {
     if (error instanceof YamlLiteError || error?.name === 'YamlLiteError') {
       return {
         ok: false, code: 'profile_parse_failed',
-        error: `cordis.patch.yml 解析失败：${error.message}`,
-        hint: '先修复该文件（或从备份恢复）；本工具不会猜测格式。',
+        error: L("cordis.patch.yml 解析失败：{0}", [error.message]),
+        hint: L("先修复该文件（或从备份恢复）；本工具不会猜测格式。"),
       };
     }
-    return { ok: false, code: 'profile_parse_failed', error: `cordis.patch.yml 解析失败：${String(error?.message ?? error)}` };
+    return { ok: false, code: 'profile_parse_failed', error: L("cordis.patch.yml 解析失败：{0}", [String(error?.message ?? error)]) };
   }
   if (!document.ok) {
     return {
-      ok: false, code: 'profile_parse_failed', error: `cordis.patch.yml 解析失败：${document.error}`,
-      hint: '先修复该文件（或从备份恢复）；本工具不会猜测格式。',
+      ok: false, code: 'profile_parse_failed', error: L("cordis.patch.yml 解析失败：{0}", [document.error]),
+      hint: L("先修复该文件（或从备份恢复）；本工具不会猜测格式。"),
     };
   }
 
@@ -200,8 +201,8 @@ export function planProfileAppend(options) {
     return {
       ok: false,
       code: 'profile_conflict',
-      error: `profile 已包含同名条目，已中止：${conflicts.map((item) => item.message).join('；')}`,
-      hint: '移除 profile 里已有的同名行/依赖后再试，或无需重复安装。',
+      error: L("profile 已包含同名条目，已中止：{0}", [conflicts.map((item) => item.message).join(L("；"))]),
+      hint: L("移除 profile 里已有的同名行/依赖后再试，或无需重复安装。"),
       conflicts,
     };
   }
@@ -262,7 +263,7 @@ export function appendProfilePatch(options) {
   if (expectedSha && expectedSha !== plan.beforeSha256) {
     return {
       ok: false, code: 'profile_changed', applied: false,
-      error: 'cordis.patch.yml 在预检之后被改动过，请重新预检', plan,
+      error: L("cordis.patch.yml 在预检之后被改动过，请重新预检"), plan,
     };
   }
   if (!plan.changed) {
@@ -278,13 +279,13 @@ export function appendProfilePatch(options) {
       before = fs.readFileSync(plan.profilePath, 'utf8');
       backup = backupFile(plan.profilePath, now());
     } catch (error) {
-      return { ok: false, code: 'profile_backup_failed', applied: false, error: `备份失败：${String(error?.message ?? error)}` };
+      return { ok: false, code: 'profile_backup_failed', applied: false, error: L("备份失败：{0}", [String(error?.message ?? error)]) };
     }
   }
   try {
     writeImpl(plan.profilePath, plan.preview);
   } catch (error) {
-    return { ok: false, code: 'profile_write_failed', applied: false, error: `写入失败：${String(error?.message ?? error)}`, backup };
+    return { ok: false, code: 'profile_write_failed', applied: false, error: L("写入失败：{0}", [String(error?.message ?? error)]), backup };
   }
 
   // Re-parse what actually landed on disk; restore on any doubt.
@@ -294,7 +295,7 @@ export function appendProfilePatch(options) {
     if (!reparsed.ok) throw new Error(reparsed.error);
     const ids = collectIdsAndNames(reparsed.value).ids;
     for (const row of plan.rows) {
-      if (!ids.has(row.id)) throw new Error(`回读校验失败：找不到已追加的行 ${row.id}`);
+      if (!ids.has(row.id)) throw new Error(L("回读校验失败：找不到已追加的行 {0}", [row.id]));
     }
   } catch (error) {
     try {
@@ -303,7 +304,7 @@ export function appendProfilePatch(options) {
     } catch { /* rollback best effort */ }
     return {
       ok: false, code: 'profile_verify_failed', applied: false, rolledBack: true, backup,
-      error: `写入后校验失败，已回滚：${String(error?.message ?? error)}`,
+      error: L("写入后校验失败，已回滚：{0}", [String(error?.message ?? error)]),
     };
   }
 
