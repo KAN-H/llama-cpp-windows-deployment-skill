@@ -1232,6 +1232,9 @@ TUNABLE = [
     # 2026-12-20：视觉图片 token 上下限（只对加载了视觉塔的条目生效）
     ("image-max-tokens", "图片 token 上限", "int"),
     ("image-min-tokens", "图片 token 下限", "int"),
+    # 2026-12-20：主机提交（commit）预算的两项，不占显存（详见 SKILL §5.8）
+    ("cache-ram", "主机缓存 MiB", "int"),
+    ("ctx-checkpoints", "上下文检查点", "int"),
     # 2026-12-20：Qwen4 engram 三件套。三个都是**模型级键**，
     # 写进 ini 的模型段 / [*]（preset-overrides 的 params / global）；
     # 绝不能写进 Router 启动 CLI（CLI > 模型段 > [*]，CLI 会压过所有模型段）。
@@ -1239,6 +1242,13 @@ TUNABLE = [
     ("lazy-mode",    "懒加载",       "choice"),
     ("override-tensor", "张量卸载规则", "str"),
 ]
+
+# 主机侧（commit）状态预算：与显存无关，plan_param_change 不把它们送进
+# vram_verdict，而是单独给一段 host 预算。
+HOST_KEYS = ("cache-ram", "ctx-checkpoints")
+CACHE_RAM_DEFAULT = 8192          # llama-server 的默认值
+CTX_CHECKPOINTS_DEFAULT = 32      # llama-server 的默认值
+CHECKPOINT_MIB = 67.8             # 单个上下文检查点的量级（公开 SKILL §5.8）
 
 KV_OPTIONS = ["q8_0", "q4_0", "f16"]
 # 2026-12-20：choice/str 两类 tunable 的合法值。取值依据本机 llama-server：
@@ -1271,6 +1281,10 @@ def tunable_limits(key, ctx_train, layers):
         return 0, 32768
     if key in ("image-max-tokens", "image-min-tokens"):
         return 0, 16384
+    if key == "cache-ram":
+        return 0, 65536
+    if key == "ctx-checkpoints":
+        return 0, 256
     return 1, 1 << 20
 
 
@@ -1300,7 +1314,32 @@ def tunable_hint(key, lo, hi):
         return "0-16384（0=跟随模型）。图片 token 上限；不设上限时大图可能 OOM（换算见 SKILL 视觉图片 token 说明）"
     if key == "image-min-tokens":
         return "0-16384（0=跟随模型）。低于 Qwen-VL 告警阈值会糊；调低只省 token、不省显存"
+    if key == "cache-ram":
+        return "0-65536 MiB（0=不缓存）。主机提交预算，不是显存；取值建议见 SKILL §5.8"
+    if key == "ctx-checkpoints":
+        return "0-256 个（0=不存）；别名 --swa-checkpoints。主机提交预算，见 SKILL §5.8"
     return "{}-{}".format(lo, hi)
+
+
+def host_state_budget(params):
+    """(cache_mib, checkpoint_total_mib, n_checkpoints) for one server process.
+
+    Both knobs are *pinned host memory* (Windows commit), not VRAM - which is
+    why they never show up in any VRAM audit. See SKILL.md §5.8.
+    """
+    p = params or {}
+
+    def _num(key, dflt):
+        v = p.get(key)
+        if v is None or v == "":
+            return dflt
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return dflt
+
+    n_ckpt = _num("ctx-checkpoints", CTX_CHECKPOINTS_DEFAULT)
+    return _num("cache-ram", CACHE_RAM_DEFAULT), n_ckpt * CHECKPOINT_MIB, n_ckpt
 
 
 def parse_tunable_value(key, kind, raw, ctx_train, layers):
@@ -1522,6 +1561,20 @@ def plan_param_change(state, rel_or_id, key, raw, unset=False, allow_unsafe=Fals
     if key == "image-min-tokens":
         warnings.append("低于 Qwen-VL 告警阈值时接地/小字识别会糊；调低只省 token，不省显存"
                         "（显存由 image-max-tokens 决定）。")
+    if key in HOST_KEYS:
+        _proposed = dict(_merged)
+        if unset:
+            _proposed.pop(key, None)
+            if key in (state.get("global") or {}):
+                _proposed[key] = state["global"][key]
+        else:
+            _proposed[key] = new
+        _cache, _ckpt_mib, _n_ckpt = host_state_budget(_proposed)
+        warnings.append("{} 花的是主机内存（Windows 的提交额度 = 物理内存 + 页面文件），"
+                        "不花显存；主机内存紧张时长会话可能一崩。".format(key))
+        warnings.append("按当前设置（cache-ram {} MiB + {} 个检查点）合计约 {:.2f} GiB；"
+                        "取值建议见 SKILL §5.8。".format(_cache, _n_ckpt,
+                                                  (_cache + _ckpt_mib) / 1024.0))
     # 2026-12-20：Qwen4 engram 三件套的提醒（通用版）
     if key == "load-mode":
         warnings.append("load-mode 是模型级键：只写 ini 模型段 / [*]（preset-overrides 的 "
@@ -1885,7 +1938,7 @@ def _edit_one_param(state, rel, g, key, label, kind, meta, p):
             print("             （旧名称保留为 alias，不会被引用断裂）")
         else:
             print("  名称同步 : 这个 id 里没有 xxxK 片段，只能手动改")
-    if est is not None and key != "batch-size":
+    if est is not None and key not in ("batch-size", "ubatch-size") + HOST_KEYS:
         verdict = "OK" if ok else "!! 余量不足"
         print("  预计显存 : {:,} MiB   余量 {:+,} MiB  [{}]".format(
             round(est), round(headroom), verdict))
@@ -1895,8 +1948,8 @@ def _edit_one_param(state, rel, g, key, label, kind, meta, p):
             print("    （实测视觉请求会再吃掉 ~500 MiB 且不释放）")
     if key == "n-cpu-moe" and layers:
         print("  专家层数 : {} / {} 层留在 GPU 上".format(layers - new, layers))
-    if key == "batch-size":
-        print("  注意     : 改 batch 的显存影响未标定，改完请实测确认余量。")
+    if key in ("batch-size", "ubatch-size"):
+        print("  注意     : 改 {} 的显存影响未标定，改完请实测确认余量。".format(key))
     print()
     if not confirm("  确认写入 preset-overrides.json ？", default=False):
         print("  已取消。"); return
