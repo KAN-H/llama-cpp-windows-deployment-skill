@@ -453,5 +453,8 @@
   "图片 token 下限": "Image token min",
   "主机缓存 MiB": "Host cache (MiB)",
   "上下文检查点": "Context checkpoints",
+  "权重加载模式": "Weight load mode",
+  "懒加载": "Lazy load",
+  "张量卸载规则": "Tensor offload rule",
   "空闲卸载秒数": "Idle unload seconds"
 }

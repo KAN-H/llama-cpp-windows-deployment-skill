@@ -2035,11 +2035,27 @@ window.__ModuleLoader__.load({
                   var value = valueOf(tunable);
                   var changed = String(value) !== String(current === null || current === undefined ? '' : current);
                   var control;
-                  if (tunable.kind === 'kv') {
+                  if (tunable.kind === 'kv' || tunable.kind === 'choice') {
+                    // 2026-12-20：choice 类（load-mode / lazy-mode）复用 Seg；
+                    // 选项来自启动器下发的 options —— 校验规则的唯一真源在 llama_hub.py，
+                    // 这里只渲染，不复制枚举。
+                    var segOptions = tunable.kind === 'kv'
+                      ? (tunable.kvOptions || [])
+                      : (tunable.options || []);
                     control = h(Seg, {
-                      options: (tunable.kvOptions || []).map(function (option) { return { value: option, label: option }; }),
+                      options: segOptions.map(function (option) { return { value: option, label: option }; }),
                       value: value,
                       onChange: function (next) { setEdit(tunable.key, next); },
+                    });
+                  } else if (tunable.kind === 'str') {
+                    // 2026-12-20：override-tensor 是自由格式（张量正则=设备），
+                    // 合法性由启动器 --param-plan 校验，这里只给文本框 + 示例。
+                    control = h(TextInput, {
+                      type: 'text',
+                      value: value,
+                      placeholder: t('k683'),
+                      onChange: function (next) { setEdit(tunable.key, next); },
+                      style: { width: 240 },
                     });
                   } else {
                     control = h(TextInput, {
@@ -2060,7 +2076,15 @@ window.__ModuleLoader__.load({
                     h('div', { style: S.rowSpace },
                       control,
                       h('span', { style: S.cardNote }, t('k322') + (current === null || current === undefined ? t('k114') : String(current))
-                        + (tunable.limits ? t('k323') + tunable.limits.min + '–' + tunable.limits.max : t('k324') + (tunable.kvOptions || []).join(' / '))),
+                        + (tunable.limits
+                          ? t('k323') + tunable.limits.min + '–' + tunable.limits.max
+                          // 2026-12-20：choice 显示枚举（options 由启动器下发），
+                          // str（override-tensor）显示格式示例；都不在客户端复制规则。
+                          : (tunable.options && tunable.options.length
+                            ? t('k324') + tunable.options.join(' / ')
+                            : (tunable.kind === 'str'
+                              ? t('k682')
+                              : t('k324') + (tunable.kvOptions || []).join(' / '))))),
                       h('span', { style: S.spacer }),
                       h(Btn, { label: t('k287'), small: true, tone: changed ? 'primary' : 'default', disabled: busy, onClick: function () { preflight(tunable, false); } }),
                       tunable.override

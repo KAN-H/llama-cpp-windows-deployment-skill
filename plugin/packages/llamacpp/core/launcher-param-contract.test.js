@@ -451,3 +451,42 @@ test('parameter write and successful rebuild update the generated Router ini', a
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('Qwen4 engram tunables expose choice/str validation and launcher-provided options', () => {
+  const f = fixture();
+  try {
+    const preview = f.run('--params-preview', '--json');
+    assert.equal(preview.status, 0, `${preview.error || ''}\n${preview.stderr}\n${preview.stdout}`);
+    const model = JSON.parse(preview.stdout).models.find((row) => row.rel === 'Example');
+    const byKey = Object.fromEntries(model.tunables.map((item) => [item.key, item]));
+    assert.equal(byKey['load-mode'].kind, 'choice');
+    assert.deepEqual(byKey['load-mode'].options, ['auto', 'none', 'mmap', 'dio']);
+    assert.equal(byKey['load-mode'].limits, null);
+    assert.equal(byKey['load-mode'].kvOptions, null);
+    assert.deepEqual(byKey['lazy-mode'].options, ['auto', 'on', 'off']);
+    assert.equal(byKey['override-tensor'].kind, 'str');
+    assert.equal(byKey['override-tensor'].limits, null);
+    assert.equal(byKey['override-tensor'].options, null);
+
+    const plan = f.run('--param-plan', 'Example', 'load-mode', 'auto', '--json');
+    assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+    const planJson = JSON.parse(plan.stdout);
+    assert.equal(planJson.ok, true);
+    assert.equal(planJson.new, 'auto');
+    assert.deepEqual(planJson.options, ['auto', 'none', 'mmap', 'dio']);
+
+    const badChoice = f.run('--param-plan', 'Example', 'load-mode', 'bogus', '--json');
+    assert.equal(badChoice.status, 1);
+    assert.equal(JSON.parse(badChoice.stdout).error.code, 'invalid_value');
+
+    const badTensor = f.run('--param-plan', 'Example', 'override-tensor', 'hello world', '--json');
+    assert.equal(badTensor.status, 1);
+    assert.equal(JSON.parse(badTensor.stdout).error.code, 'invalid_value');
+
+    const tensor = f.run('--param-plan', 'Example', 'override-tensor', 'per_layer_token_embd=CPU', '--json');
+    assert.equal(tensor.status, 0, tensor.stdout + tensor.stderr);
+    assert.equal(JSON.parse(tensor.stdout).new, 'per_layer_token_embd=CPU');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});

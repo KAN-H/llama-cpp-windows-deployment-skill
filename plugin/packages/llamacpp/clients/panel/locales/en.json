@@ -677,5 +677,7 @@
   "k678": "Chinese",
   "k679": "English",
   "k680": "Accept new models and apply (--accept-new)",
-  "k681": "When new models were found: accept and write (same as wizard step 3)"
+  "k681": "When new models were found: accept and write (same as wizard step 3)",
+  "k682": " · format tensor-regex=device (e.g. per_layer_token_embd=CPU)",
+  "k683": "e.g. per_layer_token_embd=CPU"
 }
