@@ -1229,6 +1229,9 @@ TUNABLE = [
     ("spec-draft-n-max", "草稿预测步数", "int"),
     ("spec-draft-n-ubatch", "草稿批 ub", "int"),
     ("reasoning-budget", "思考预算", "int"),
+    # 2026-12-20：视觉图片 token 上下限（只对加载了视觉塔的条目生效）
+    ("image-max-tokens", "图片 token 上限", "int"),
+    ("image-min-tokens", "图片 token 下限", "int"),
     # 2026-12-20：Qwen4 engram 三件套。三个都是**模型级键**，
     # 写进 ini 的模型段 / [*]（preset-overrides 的 params / global）；
     # 绝不能写进 Router 启动 CLI（CLI > 模型段 > [*]，CLI 会压过所有模型段）。
@@ -1266,6 +1269,8 @@ def tunable_limits(key, ctx_train, layers):
         return 0, 4096
     if key == "reasoning-budget":
         return 0, 32768
+    if key in ("image-max-tokens", "image-min-tokens"):
+        return 0, 16384
     return 1, 1 << 20
 
 
@@ -1291,6 +1296,10 @@ def tunable_hint(key, lo, hi):
         return "0-4096（0=跟随主 ubatch）。草稿上下文的物理批；调小可省显存，未开 spec-type 时不生效"
     if key == "reasoning-budget":
         return "0-32768（0=不限制）；生效期间客户端 max_tokens 必须 >= 预算"
+    if key == "image-max-tokens":
+        return "0-16384（0=跟随模型）。图片 token 上限；不设上限时大图可能 OOM（换算见 SKILL 视觉图片 token 说明）"
+    if key == "image-min-tokens":
+        return "0-16384（0=跟随模型）。低于 Qwen-VL 告警阈值会糊；调低只省 token、不省显存"
     return "{}-{}".format(lo, hi)
 
 
@@ -1507,6 +1516,12 @@ def plan_param_change(state, rel_or_id, key, raw, unset=False, allow_unsafe=Fals
             warnings.append("草稿批 {} 生效后，草稿计算/图缓冲会按它重算；改完请看一次显存余量。".format(new))
     if key == "reasoning-budget":
         warnings.append("思考预算生效期间客户端 max_tokens 必须 >= 预算值，否则只出推理链、正文为空。")
+    if key == "image-max-tokens":
+        warnings.append("图片 token 上限；不设上限时图片 token ≈ (宽/32)x(高/32)，大图可能 CUDA OOM。"
+                        "不同视觉塔换算比例可能不同，按需从保守值起试（换算与建议见 SKILL）。")
+    if key == "image-min-tokens":
+        warnings.append("低于 Qwen-VL 告警阈值时接地/小字识别会糊；调低只省 token，不省显存"
+                        "（显存由 image-max-tokens 决定）。")
     # 2026-12-20：Qwen4 engram 三件套的提醒（通用版）
     if key == "load-mode":
         warnings.append("load-mode 是模型级键：只写 ini 模型段 / [*]（preset-overrides 的 "

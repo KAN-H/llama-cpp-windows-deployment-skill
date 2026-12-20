@@ -2570,7 +2570,7 @@ TUNABLE_INI_KEYS = {
     "ctx-size", "n-cpu-moe", "cache-type-k", "cache-type-v",
     "batch-size",
     "ubatch-size", "parallel", "spec-draft-n-max", "spec-draft-n-ubatch",
-    "reasoning-budget",
+    "reasoning-budget", "image-max-tokens", "image-min-tokens",
     "load-mode", "lazy-mode", "override-tensor",
 }
 INI_MANAGED_KEYS = {"model", "mmproj", "alias", "spec-type",
