@@ -2563,7 +2563,7 @@ def fix_blank_continuations(reg):
 # ============================================================ ini generator
 # Keys the generator owns. Everything else found in an existing section is
 # carried over verbatim, so hand-tuned keys are never lost (FND-015).
-# 2026-12-20（公开回灌）：参数调优中心能手 unset 的键也必须归生成器所有 ——
+# 2026-12-20：参数调优中心能手 unset 的键也必须归生成器所有 ——
 # 否则 unset 后 ini_preserved_keys() 会把旧的 `key = value` 行原样带回来，
 # 面板说"已清除"，ini 里却还在（Q10 上实测过的 unset 残留）。
 TUNABLE_INI_KEYS = {

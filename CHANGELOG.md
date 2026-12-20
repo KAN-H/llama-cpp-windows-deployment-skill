@@ -2,6 +2,31 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.17.7] - 2026-12-20
+
+> 主题：**速调中心补齐 17 个可调项**（P1–P3）：5 个普通整数 + 2 个视觉 token + 2 个主机提交预算
+> （`cache-ram` / `ctx-checkpoints`）；只动 skill（npm 三包版本仍 0.1.1）。
+
+### Added
+- P1 integers: `ubatch-size`、`parallel`、`spec-draft-n-max`、`spec-draft-n-ubatch`、`reasoning-budget`
+  （范围见 `tunable_limits`：32-4096 / 1-8 / 1-8 / 0-4096 / 0-32768）。
+- P2 vision: `image-max-tokens`、`image-min-tokens`（0-16384，0=跟随模型）。
+- P3 host commit budget: `cache-ram`、`ctx-checkpoints`（0-65536 / 0-256）+ `HOST_KEYS` + `host_state_budget()`
+  （最小实现；**未**公开 host-budget 菜单页与 `commit_status()`）。
+- `tunable_hint()`：统一提示函数（不含本机实测数字；换算与实测见 SKILL.md §5.8 与视觉 token 段）。
+- `TUNABLE_INI_KEYS` 共 17 键（unset 后旧 ini 行不再残留）。
+- 契约测试：17 个 tunable 的 kind/limits + 新增 plan 告警（spec-type 未开、主机内存预算等）。
+
+### Changed
+- `_edit_one_param` 改用 `tunable_hint()`；`batch-size` / `ubatch-size` 的显存提示与 plan 告警改为通用措辞。
+- 脱敏口径：公开 SKILL 已有的数字（§5.8 等）留在 SKILL；hub 内提示/告警不复述具体数字。
+- `SKILL.md` 版本 v3.17.6 → v3.17.7（6C 节改写为 17 项清单）。
+
+### Not done
+- host 预算菜单页 `act_host_budget` / `commit_status()` / `--host-budget` 未公开（按决定）。
+- `tunable_help()` 说明块未搬（公开继续用 hint）。
+- npm 三包版本仍 0.1.1（本次只改 skill 载荷与源码）。
+
 ## [v3.17.6] - 2026-12-20
 
 > 主题：**Qwen4 engram 三参数接入参数调优中心**：`load-mode` / `lazy-mode` / `override-tensor`

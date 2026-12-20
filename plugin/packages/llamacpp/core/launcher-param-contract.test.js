@@ -490,3 +490,44 @@ test('Qwen4 engram tunables expose choice/str validation and launcher-provided o
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('all 17 tunables expose their limits; new plan warnings stay generic', () => {
+  const f = fixture();
+  try {
+    const preview = f.run('--params-preview', '--json');
+    assert.equal(preview.status, 0, preview.stdout + preview.stderr);
+    const model = JSON.parse(preview.stdout).models.find((row) => row.rel === 'Example');
+    assert.equal(model.tunables.length, 17);
+    const byKey = Object.fromEntries(model.tunables.map((item) => [item.key, item]));
+    const limits = (key) => byKey[key].limits;
+    assert.deepEqual(limits('ubatch-size'), { min: 32, max: 4096 });
+    assert.deepEqual(limits('parallel'), { min: 1, max: 8 });
+    assert.deepEqual(limits('spec-draft-n-max'), { min: 1, max: 8 });
+    assert.deepEqual(limits('spec-draft-n-ubatch'), { min: 0, max: 4096 });
+    assert.deepEqual(limits('reasoning-budget'), { min: 0, max: 32768 });
+    assert.deepEqual(limits('image-max-tokens'), { min: 0, max: 16384 });
+    assert.deepEqual(limits('image-min-tokens'), { min: 0, max: 16384 });
+    assert.deepEqual(limits('cache-ram'), { min: 0, max: 65536 });
+    assert.deepEqual(limits('ctx-checkpoints'), { min: 0, max: 256 });
+
+    const bad = f.run('--param-plan', 'Example', 'parallel', '9', '--json');
+    assert.equal(bad.status, 1);
+    assert.equal(JSON.parse(bad.stdout).error.code, 'out_of_range');
+
+    const image = f.run('--param-plan', 'Example', 'image-max-tokens', '1024', '--json');
+    assert.equal(image.status, 0, image.stdout + image.stderr);
+    assert.equal(JSON.parse(image.stdout).new, 1024);
+
+    const draft = f.run('--param-plan', 'Example', 'spec-draft-n-max', '2', '--json');
+    assert.equal(draft.status, 0, draft.stdout + draft.stderr);
+    assert.ok(JSON.parse(draft.stdout).warnings.some((w) => w.includes('spec-type')));
+
+    const host = f.run('--param-plan', 'Example', 'cache-ram', '1024', '--json');
+    assert.equal(host.status, 0, host.stdout + host.stderr);
+    const hostWarnings = JSON.parse(host.stdout).warnings;
+    assert.ok(hostWarnings.some((w) => w.includes('主机内存')));
+    assert.ok(hostWarnings.some((w) => w.includes('合计约')));
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
