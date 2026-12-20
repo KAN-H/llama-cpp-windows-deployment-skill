@@ -2,6 +2,32 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.17.6] - 2026-12-20
+
+> 主题：**Qwen4 engram 三参数接入参数调优中心**：`load-mode` / `lazy-mode` / `override-tensor`
+> 进入参数调优中心（菜单 11）与插件「参数」页，带 choice/str 校验、Qwen4 告警与审计、unset 归属修复。
+
+### Added
+- **参数调优中心 +3 项**（`llama_hub.py` 的 `TUNABLE` 5 → 8）：
+  `load-mode` / `lazy-mode`（`choice` 枚举）、`override-tensor`（`str`：`张量正则=设备`，可逗号多组）。
+  三者是**模型级键**（ini 模型段 / `[*]`），不是 Router 级 CLI 参数。
+- **枚举与 llama-server 核对**：`load-mode` = auto/none/mmap/dio；`lazy-mode` = auto/on/off
+  （`--help` 默认 auto；dio/off 由实机探测确认被接受）。
+- **`options` 字段**：`--params-preview --json` 与 `--param-plan` 的 tunable/plan 新增 `options`
+  （choice 的合法值）；非数值类型的 `limits` 为 null。
+- **插件面板**：`choice` → Seg 分段按钮（选项来自启动器下发，不复制枚举）；`str` → 文本框 + 格式示例；
+  新增 k682/k683 文案；`server-en.json` 补 3 个 tunable 标签英文。
+- **Qwen4 告警与审计**：engram 需要 `load-mode=mmap` + `lazy-mode=on/auto`；Auto 档
+  （`--fit` 自动分层、未显式写 `n-cpu-moe`/`n-gpu-layers`）加 `override-tensor` 会令 fit 放弃（FND-066）；
+  提醒「load-mode 不要写进 Router CLI」。
+- **unset 归属**：`update_launchers.TUNABLE_INI_KEYS`（8 键）并入 `INI_MANAGED_KEYS`，
+  unset 后旧 ini 行不再被 `ini_preserved_keys()` 带回来。
+
+### Changed
+- `parse_tunable_value()` 增加 `choice` / `str` 分支；非法值提示明确（枚举列出合法值 / 格式示例）。
+- `SKILL.md` 版本 v3.17.5 → v3.17.6（6C 节补速调三键说明）。
+- 三包版本仍 0.1.1（本次只改源码与 skill 载荷，未发 npm 包）。
+
 ## [v3.17.5] - 2026-12-17
 
 > 主题：**完整双语界面（含服务端文案）+ 发布加固 + README 功能全景刷新**。2026-12-17 公开仓库改动集合；

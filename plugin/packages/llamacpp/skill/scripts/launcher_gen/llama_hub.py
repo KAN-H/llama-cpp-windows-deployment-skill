@@ -837,6 +837,30 @@ def cmd_audit(state=None):
                 b["ctx"], b["ctx_train"]))
         if "mlock" in p and "load-mode" in p:
             checks.append("mlock 与 load-mode 同时存在，后者会覆盖前者")
+        # 2026-12-20：Qwen4 engram 三件套检查（通用版：不依赖本机实测数字）
+        if "qwen4" in (str(r["id"]) + str(r["rel"])).lower():
+            _lm = str(p.get("load-mode") or "")
+            if _lm != "mmap":
+                checks.append("Qwen4 engram 架构要求 load-mode=mmap（当前 {}）："
+                              "否则 per_layer_token_embd（10.7 GiB）整块进主机内存/提交"
+                              .format(_lm or "未设置"))
+            if str(p.get("lazy-mode") or "").lower() not in ("on", "auto"):
+                checks.append("Qwen4 要求 lazy-mode=on 或 auto（当前 {}）："
+                              "与 mmap 配套，engram 按需从 SSD 流式读"
+                              .format(p.get("lazy-mode") or "未设置"))
+            _ot = str(p.get("override-tensor") or "")
+            # Auto 判定只看条目自己的 params（p 里混着 [*] 的继承值）：
+            # 显式写了 n-cpu-moe / n-gpu-layers 才算非 Auto 档。
+            _own = state["models"][r["rel"]].get("params") or {}
+            _explicit = bool(_num(_own.get("n-cpu-moe"))
+                             or _num(_own.get("n-gpu-layers")))
+            if not _explicit and _ot:
+                checks.append("Auto 档（--fit 自动分层）不能加 override-tensor（当前 {}）："
+                              "fit 会放弃、权重全上卡".format(_ot))
+            elif _explicit and "per_layer_token_embd" not in _ot:
+                checks.append("Qwen4 非 Auto 档建议 override-tensor="
+                              "per_layer_token_embd=CPU（当前 {}）"
+                              .format(_ot or "未设置"))
         if p.get("flash-attn") in (None, "off", "false", "0") and \
                 str(b["kv_type"]).startswith("q"):
             checks.append("KV 量化 {} 但 flash-attn 未开（可能失败或极慢）"
@@ -1199,9 +1223,24 @@ TUNABLE = [
     ("cache-type-k", "KV 量化 K",   "kv"),
     ("cache-type-v", "KV 量化 V",   "kv"),
     ("batch-size",   "批尺寸",       "int"),
+    # 2026-12-20：Qwen4 engram 三件套。三个都是**模型级键**，
+    # 写进 ini 的模型段 / [*]（preset-overrides 的 params / global）；
+    # 绝不能写进 Router 启动 CLI（CLI > 模型段 > [*]，CLI 会压过所有模型段）。
+    ("load-mode",    "权重加载模式", "choice"),
+    ("lazy-mode",    "懒加载",       "choice"),
+    ("override-tensor", "张量卸载规则", "str"),
 ]
 
 KV_OPTIONS = ["q8_0", "q4_0", "f16"]
+# 2026-12-20：choice/str 两类 tunable 的合法值。取值依据本机 llama-server：
+#   --help：load-mode 默认 auto = auto/none/mmap；lazy-mode 默认 auto = on/auto；
+#   实机探测（假模型路径）：二进制另接受 dio 与 off（help 未列出）。
+LOAD_MODE_OPTIONS = ["auto", "none", "mmap", "dio"]
+LAZY_MODE_OPTIONS = ["auto", "on", "off"]
+TUNABLE_OPTIONS = {"load-mode": LOAD_MODE_OPTIONS, "lazy-mode": LAZY_MODE_OPTIONS}
+# override-tensor：`张量正则=设备`，多组逗号分隔（llama.cpp -ot 原生语法）。
+_OVERRIDE_TENSOR_RE = re.compile(
+    r"[^=,\s]+=[A-Za-z0-9_]+(?:,[^=,\s]+=[A-Za-z0-9_]+)*")
 
 
 def tunable_limits(key, ctx_train, layers):
@@ -1220,6 +1259,20 @@ def parse_tunable_value(key, kind, raw, ctx_train, layers):
         if value not in KV_OPTIONS:
             return None, {"code": "invalid_value",
                           "message": "只支持 {}".format(" / ".join(KV_OPTIONS))}
+        return value, None
+    if kind == "choice":
+        opts = TUNABLE_OPTIONS.get(key) or []
+        if value not in opts:
+            return None, {"code": "invalid_value",
+                          "message": "只支持 {}".format(" / ".join(opts))}
+        return value, None
+    if kind == "str":
+        if not value:
+            return None, {"code": "invalid_value",
+                          "message": "值不能为空（清除本地覆盖请用 unset）"}
+        if not _OVERRIDE_TENSOR_RE.fullmatch(value):
+            return None, {"code": "invalid_value",
+                          "message": "格式应为 张量正则=设备，如 per_layer_token_embd=CPU"}
         return value, None
     lo, hi = tunable_limits(key, ctx_train, layers)
     if not re.fullmatch(r"-?[0-9]+", value):
@@ -1326,8 +1379,10 @@ def params_rows(state):
                 "key": key, "label": label, "kind": kind,
                 "value": params.get(key), "override": key in params,
                 "effective": _eff(params, state["global"], key),
-                "limits": None if kind == "kv" else {"min": lo, "max": hi},
+                "limits": (None if kind in ("kv", "choice", "str")
+                           else {"min": lo, "max": hi}),
                 "kvOptions": KV_OPTIONS if kind == "kv" else None,
+                "options": TUNABLE_OPTIONS.get(key),
             })
         alias = entry.get("alias") or []
         if isinstance(alias, str):
@@ -1393,6 +1448,30 @@ def plan_param_change(state, rel_or_id, key, raw, unset=False, allow_unsafe=Fals
     warnings = ["显存和主机内存需求尚未按当前设备验证，修改后请实测。"]
     if key == "batch-size":
         warnings.append("batch-size 的显存影响未标定，改完请实测确认余量。")
+    # 2026-12-20：Qwen4 engram 三件套的提醒（通用版）
+    _q4 = "qwen4" in (str(row.get("id") or "") + str(row.get("rel") or "")).lower()
+    _merged = dict(state.get("global") or {})
+    _merged.update(row.get("params") or {})
+    if key == "load-mode":
+        warnings.append("load-mode 是模型级键：只写 ini 模型段 / [*]（preset-overrides 的 "
+                        "params / global）；写进 Router 启动 CLI 会压过所有模型段"
+                        "（CLI > 模型段 > [*]）。")
+        if _q4 and new in ("none", "dio"):
+            warnings.append("Qwen4 的 engram（per_layer_token_embd，10.73 GiB）必须 "
+                            "load-mode=mmap 从 SSD 流式读；none/dio 会把它整块读进主机内存/提交。")
+        if _q4 and new == "auto":
+            warnings.append("Qwen4 建议显式 load-mode=mmap：auto 在设备不支持 mmap 时会退化为 none。")
+    if key == "lazy-mode":
+        if new == "on" and str(_merged.get("load-mode") or "") not in ("mmap", "dio", "auto"):
+            warnings.append("lazy-mode=on 一般与 load-mode mmap/dio/auto 配套（engram 按需从 SSD 读）；"
+                            "load-mode none 时权重已整块常驻内存，lazy-mode 作用有限。")
+        if _q4 and new == "off":
+            warnings.append("Qwen4 要求 lazy-mode=on 或 auto（auto 只对 >4 GiB 张量生效，"
+                            "engram 10.7 GiB 等效 on）。")
+    if key == "override-tensor":
+        warnings.append("tensor_buft_overrides 会让 --fit 放弃自动分层：Auto 档（无 "
+                        "n-cpu-moe/n-gpu-layers、由 --fit 放层）不要加；非 Auto 档它是 "
+                        "engram 钉 CPU 的写法（per_layer_token_embd=CPU）。")
     return {
         "ok": True, "rel": row["rel"], "id": row["id"], "key": key,
         "label": tunable["label"], "kind": tunable["kind"],
@@ -1402,6 +1481,7 @@ def plan_param_change(state, rel_or_id, key, raw, unset=False, allow_unsafe=Fals
         "changed": tunable["override"] if unset
                    else not tunable["override"] or new != tunable["value"],
         "limits": tunable["limits"], "kvOptions": tunable["kvOptions"],
+        "options": tunable.get("options"),
         "vram": None, "idChange": id_change, "warnings": warnings,
         "unsafe": bool(allow_unsafe), "overridesSha256": state["overridesSha256"],
     }, None
@@ -1686,6 +1766,21 @@ def _edit_one_param(state, rel, g, key, label, kind, meta, p):
         print("  {} 可选：{}".format(key, " / ".join(opts)))
         print("    q8_0 = 默认，质量最好；q4_0 ≈ 一半显存，长上下文才需要")
         v = ask("  新值 [当前 {}] : ".format(cur)).strip()
+    elif kind == "choice":
+        # 2026-12-20：load-mode / lazy-mode（枚举，取值与 llama-server 核对过）
+        print()
+        print("  {} 可选：{}".format(key, " / ".join(TUNABLE_OPTIONS.get(key) or [])))
+        if key == "load-mode":
+            print("    auto = 设备支持时用 mmap；Qwen4 engram 必须 mmap（模型级键，别写 Router CLI）")
+        elif key == "lazy-mode":
+            print("    on = 按需读不常驻；auto = 仅 >4 GiB 张量按需读（engram 10.7 GiB 等效 on）")
+        v = ask("  新值 [当前 {}] : ".format(cur)).strip()
+    elif kind == "str":
+        # 2026-12-20：override-tensor（自由格式，按 张量正则=设备 校验）
+        print()
+        print("  {}  当前 {}   格式 : 张量正则=设备（多组逗号分隔），例 per_layer_token_embd=CPU"
+              .format(key, cur_s))
+        v = ask("  新值 : ").strip()
     else:
         lo, hi = tunable_limits(key, ctx_train, layers)
         hint = ""
