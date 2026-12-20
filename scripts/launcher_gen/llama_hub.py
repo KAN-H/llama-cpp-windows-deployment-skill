@@ -1223,6 +1223,12 @@ TUNABLE = [
     ("cache-type-k", "KV 量化 K",   "kv"),
     ("cache-type-v", "KV 量化 V",   "kv"),
     ("batch-size",   "批尺寸",       "int"),
+    # 2026-12-20：5 个普通整数项，走同一条校验链。
+    ("ubatch-size",  "微批尺寸 ub",  "int"),
+    ("parallel",     "并发槽位 np",  "int"),
+    ("spec-draft-n-max", "草稿预测步数", "int"),
+    ("spec-draft-n-ubatch", "草稿批 ub", "int"),
+    ("reasoning-budget", "思考预算", "int"),
     # 2026-12-20：Qwen4 engram 三件套。三个都是**模型级键**，
     # 写进 ini 的模型段 / [*]（preset-overrides 的 params / global）；
     # 绝不能写进 Router 启动 CLI（CLI > 模型段 > [*]，CLI 会压过所有模型段）。
@@ -1250,7 +1256,42 @@ def tunable_limits(key, ctx_train, layers):
         return 0, layers or 99
     if key == "batch-size":
         return 32, 4096
+    if key == "ubatch-size":
+        return 32, 4096
+    if key == "parallel":
+        return 1, 8
+    if key == "spec-draft-n-max":
+        return 1, 8
+    if key == "spec-draft-n-ubatch":
+        return 0, 4096
+    if key == "reasoning-budget":
+        return 0, 32768
     return 1, 1 << 20
+
+
+def tunable_hint(key, lo, hi):
+    """One-line hint shown next to a numeric tunable in the tuning menu.
+
+    Deliberately no machine-specific measurements here — see SKILL.md for the
+    numbers behind these knobs.
+    """
+    if key == "ctx-size":
+        return "模型上限 {}".format(hi)
+    if key == "n-cpu-moe":
+        return "0-{}（越大越省显存、越慢）".format(hi)
+    if key == "batch-size":
+        return "32-4096（与 ubatch 成对提升；越小越省显存）"
+    if key == "ubatch-size":
+        return "32-4096（与 batch-size 成对提升才有收益；单独改 ub 无效）"
+    if key == "parallel":
+        return "1-8（1=单请求；与投机解码同开需实测，显存/稳定性按模型验证）"
+    if key == "spec-draft-n-max":
+        return "1-8（草稿预测步数；过大收益递减且吃显存，未开 spec-type 时不生效）"
+    if key == "spec-draft-n-ubatch":
+        return "0-4096（0=跟随主 ubatch）。草稿上下文的物理批；调小可省显存，未开 spec-type 时不生效"
+    if key == "reasoning-budget":
+        return "0-32768（0=不限制）；生效期间客户端 max_tokens 必须 >= 预算"
+    return "{}-{}".format(lo, hi)
 
 
 def parse_tunable_value(key, kind, raw, ctx_train, layers):
@@ -1446,12 +1487,27 @@ def plan_param_change(state, rel_or_id, key, raw, unset=False, allow_unsafe=Fals
         if id_new and id_new != row["id"]:
             id_change = {"old": row["id"], "new": id_new, "aliasAdd": row["id"]}
     warnings = ["显存和主机内存需求尚未按当前设备验证，修改后请实测。"]
-    if key == "batch-size":
-        warnings.append("batch-size 的显存影响未标定，改完请实测确认余量。")
-    # 2026-12-20：Qwen4 engram 三件套的提醒（通用版）
     _q4 = "qwen4" in (str(row.get("id") or "") + str(row.get("rel") or "")).lower()
     _merged = dict(state.get("global") or {})
     _merged.update(row.get("params") or {})
+    if key in ("batch-size", "ubatch-size"):
+        warnings.append("{} 的显存影响未标定，改完请实测确认余量。".format(key))
+    if key == "parallel":
+        warnings.append("并发会按槽位放大 KV 显存；与投机解码（spec-type=draft-*）同时开启时，"
+                        "显存与稳定性需按模型实测验证（存在越界/崩溃的组合）。")
+        if new is not None and new > 1:
+            warnings.append("并发不会降低单流速度，但满载时各流会分摊吞吐，按需权衡。")
+    if key == "spec-draft-n-max" and not str(_merged.get("spec-type") or "").lower().startswith("draft-"):
+        warnings.append("这个模型没有开投机解码（spec-type），spec-draft-n-max 不会生效。")
+    if key == "spec-draft-n-ubatch":
+        _spec = str(_merged.get("spec-type") or "").lower()
+        if not _spec.startswith("draft-"):
+            warnings.append("这个模型没有开投机解码（spec-type），spec-draft-n-ubatch 不会生效。")
+        elif new:
+            warnings.append("草稿批 {} 生效后，草稿计算/图缓冲会按它重算；改完请看一次显存余量。".format(new))
+    if key == "reasoning-budget":
+        warnings.append("思考预算生效期间客户端 max_tokens 必须 >= 预算值，否则只出推理链、正文为空。")
+    # 2026-12-20：Qwen4 engram 三件套的提醒（通用版）
     if key == "load-mode":
         warnings.append("load-mode 是模型级键：只写 ini 模型段 / [*]（preset-overrides 的 "
                         "params / global）；写进 Router 启动 CLI 会压过所有模型段"
@@ -1783,13 +1839,7 @@ def _edit_one_param(state, rel, g, key, label, kind, meta, p):
         v = ask("  新值 : ").strip()
     else:
         lo, hi = tunable_limits(key, ctx_train, layers)
-        hint = ""
-        if key == "ctx-size":
-            hint = "模型上限 {}".format(hi)
-        elif key == "n-cpu-moe":
-            hint = "0-{}（越大越省显存、越慢）".format(hi)
-        elif key == "batch-size":
-            hint = "越小越省显存，512 是常用值"
+        hint = tunable_hint(key, lo, hi)
         print()
         print("  {}  当前 {}   {}".format(key, cur_s, hint))
         v = ask("  新值 : ").strip()
