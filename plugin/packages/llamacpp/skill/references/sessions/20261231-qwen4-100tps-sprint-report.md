@@ -22,7 +22,7 @@
 
 新鲜 190K 探针是 73-75；**持续长跑会话被驱逐拖进 60 区间**——用户的 60 不是模型坏了，是会话太大。
 
-## 3. 全杠杆实测表（11 态，b13810）
+## 3. 全杠杆实测表（13 态 + T1 加载失败对照，b13810）
 
 | # | 配置 | 45K decode | 190K decode | prefill@45K | 显存 used/free MiB | 判词 |
 |---|---|---|---|---|---|---|
@@ -98,5 +98,5 @@ parallel = 1              ; 红线：MTP>=2 且 parallel>=2 → CUDA IMA (#33673
 ## 9. 数据文件
 
 - `scripts/qwen4-tuning/decode_sweep.py`（可移植扫描驱动，本次入库）
-- `scripts/qwen4-tuning/sweep_results_20261231.json`（11 态脱敏快照）
+- `scripts/qwen4-tuning/sweep_results_20261231.json`（13 态脱敏快照，T1 加载失败未入 JSON）
 - 原始时间线（维护者本地）：`sweep_progress.jsonl` / `sprint2_results.json` / `ctx_decay_experiment.json`

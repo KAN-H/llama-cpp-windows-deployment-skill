@@ -4,14 +4,14 @@ llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）�
 
 ## [v3.18.0] - 2026-12-31
 
-> 主题：**Qwen4-35B-A3B UD3.5 100 t/s 冲刺成果入库**（b13810）：冠军配置、11 态实测、
+> 主题：**Qwen4-35B-A3B UD3.5 100 t/s 冲刺成果入库**（b13810）：冠军配置、13 态实测、
 > moe-cache 四重死刑、engram 精度 A/B、preset→ini 覆盖机制。只动 skill（npm 三包版本仍 0.1.1）。
 
 ### Added
-- 新会话报告 `references/sessions/20261231-qwen4-100tps-sprint-report.md`：11 态全实测表、杠杆判词、
+- 新会话报告 `references/sessions/20261231-qwen4-100tps-sprint-report.md`：13 态全实测表、杠杆判词、
   Q5 engram A/B、长会话衰减解剖（三因子）、HDD 直跑模型 IO 假死、preset→ini 覆盖机制、可复用教训。
 - 新 `scripts/qwen4-tuning/decode_sweep.py`（多状态 decode 扫描驱动，纯 stdlib，状态表 JSON 参数化）
-  + `sweep_results_20261231.json`（11 态快照，路径占位符化）。
+  + `sweep_results_20261231.json`（13 态快照，路径占位符化）。
 - guide `qwen4-35b-a3b-tuning.md` 新增 §3.7（engram 精度 A/B：Q8_0 锁定定律）与 §3.8
   （长会话衰减解剖 + MTP4 击穿）；§4 坑「八个」→「十一个」（+HDD 假死 / +preset 覆盖 / +n-cpu-moe 非越小越好）。
 - SKILL.md §1 触发词 +2 行（decode 提速/长会话衰减；engram 精度/preset 覆盖）；排障表 +2 行

@@ -7,8 +7,8 @@
 |---|---|
 | `moecache_ab.py` | `--moe-cache-mib` A/B：同一 prompt、只改缓存大小；带显存峰值采样 + 逆序第二轮 |
 | `moecache-ab-2026-12-05.json` | 上面那份的原始数据（Qwen4-35B-A3B UD-Q4_K_XL / 16 GB / b12977），路径已占位符化 |
-| `decode_sweep.py` | **多状态 decode 扫描驱动**：状态表 JSON 参数化（n-cpu-moe / MTP n-max / threads / moe-cache / engram 分片换入），ini 改写 + Router 重启 + 45K/190K 同语料探针 + jsonl 台账；2026-12-31 的 11 态冲刺就是它出的 |
-| `sweep_results_20261231.json` | 12-31 冲刺 11 态原始数据快照（路径已占位符化） |
+| `decode_sweep.py` | **多状态 decode 扫描驱动**：状态表 JSON 参数化（n-cpu-moe / MTP n-max / threads / moe-cache / engram 分片换入），ini 改写 + Router 重启 + 45K/190K 同语料探针 + jsonl 台账；2026-12-31 的 13 态冲刺就是它出的 |
+| `sweep_results_20261231.json` | 12-31 冲刺 13 态原始数据快照（路径已占位符化） |
 
 ## 怎么跑
 
