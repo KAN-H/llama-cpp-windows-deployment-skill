@@ -1462,6 +1462,71 @@ def load_param_state():
             "initialized": True, "overridesSha256": hashlib.sha256(raw).hexdigest()}
 
 
+def _split_note(note):
+    """把自由中文 `# 用途:` 注释拆成「用户层」与「开发台账层」两段（2026-12-31）。
+
+    面板「用途墙」收进气泡的数据源：note 原字段照旧全量保留，这里只**新增**
+    noteUser / noteDev 两个可选字段，默认语义不变。
+
+    规则（确定性，无随机）：
+    - 先按 `|` 主分段；超过 120 字的段再按 `。/；` 拆句——避免一整段台账
+      因含一个关键词整体挤进用户层（Q12 冠军段 1100 字的实锤教训）；
+    - `用户:` 开头的段 = 用户显式声明（最高优先，用户在 ini 里自己维护）；
+    - 关键词分级（稳序）：红线 0 > max_tokens/parallel 1 > 建议/必须/强制/
+      下限/上限 2 > 别开/不要 3 > 回退/撞墙/OOM/铁律 4 > 其它用户候选 5；
+    - 用户层最多 3 句，用「 · 」连接；一句都分不出时取第一段兜底
+      （G4/G4m 那种「轻量图文 + 工具调用」的一句话用途就走这里）。
+    """
+    if not note:
+        return "", ""
+    segs = []
+    for seg in str(note).split("|"):
+        seg = seg.strip()
+        if not seg:
+            continue
+        if seg.startswith("用途:"):
+            seg = seg[len("用途:"):].strip()
+        if len(seg) > 120:
+            for clause in seg.replace("。", "；").split("；"):
+                clause = clause.strip()
+                if clause:
+                    segs.append(clause)
+        else:
+            segs.append(seg)
+
+    DEV_MARKERS = ("t/s", "MiB", "GiB", "GB", "prefill", "decode", "commit",
+                   "复测", "判词", "build", "b12", "b13", "+%", "-%")
+
+    def pri(clause):
+        if clause.startswith("用户:"):
+            return -1
+        if "红线" in clause:
+            return 0
+        if any(k in clause for k in ("max_tokens", "parallel")):
+            return 1
+        # 建议/下限/上限 这档容不下台账数字：「100 t/s 判定：物理上限 ≈ 92@45K」
+        # 是开发判词，不是用户红线（Q12 实锤）。
+        if any(k in clause for k in ("建议", "必须", "强制", "下限", "上限")) \
+                and not any(m in clause for m in DEV_MARKERS):
+            return 2
+        if any(k in clause for k in ("别开", "不要")):
+            return 3
+        if any(k in clause for k in ("回退", "撞墙", "OOM", "oom", "铁律")):
+            return 4
+        if len(clause) <= 40 and not any(m in clause for m in DEV_MARKERS):
+            return 5                       # 一句话用途描述（无台账数字）
+        return 9
+
+    picked = sorted(((pri(c), i, c) for i, c in enumerate(segs) if pri(c) < 9),
+                    key=lambda t: (t[0], t[1]))
+    user = [c[3:].strip() if c[2].startswith("用户:") else c[2] for c in picked[:3]]
+    chosen = [p[2] for p in picked[:3]]
+    dev = [c for c in segs if c not in chosen]
+    if not user and segs:
+        user = [segs[0]]
+    return " · ".join(user), "；".join(dev)
+
+
 def params_rows(state):
     rows = []
     for rel, entry in sorted(state["models"].items()):
@@ -1490,9 +1555,11 @@ def params_rows(state):
         alias = entry.get("alias") or []
         if isinstance(alias, str):
             alias = [alias]
+        _note = entry.get("note") or ""
+        _nu, _nd = _split_note(_note)
         rows.append({
             "rel": rel, "id": str(entry.get("id") or rel),
-            "note": entry.get("note") or "", "alias": alias,
+            "note": _note, "noteUser": _nu, "noteDev": _nd, "alias": alias,
             "params": params, "ctxTrain": ctx_train or None, "layers": layers or None,
             "tunables": tunables, "vram": None,
             "vramReason": "device calibration not verified",
