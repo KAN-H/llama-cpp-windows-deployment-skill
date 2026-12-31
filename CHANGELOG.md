@@ -2,6 +2,42 @@
 
 llama.cpp Windows 多模型部署技能（llama-cpp-windows-deployment-skill）版本变更记录。
 
+## [v3.18.0] - 2026-12-31
+
+> 主题：**Qwen4-35B-A3B UD3.5 100 t/s 冲刺成果入库**（b13810）：冠军配置、11 态实测、
+> moe-cache 四重死刑、engram 精度 A/B、preset→ini 覆盖机制。只动 skill（npm 三包版本仍 0.1.1）。
+
+### Added
+- 新会话报告 `references/sessions/20261231-qwen4-100tps-sprint-report.md`：11 态全实测表、杠杆判词、
+  Q5 engram A/B、长会话衰减解剖（三因子）、HDD 直跑模型 IO 假死、preset→ini 覆盖机制、可复用教训。
+- 新 `scripts/qwen4-tuning/decode_sweep.py`（多状态 decode 扫描驱动，纯 stdlib，状态表 JSON 参数化）
+  + `sweep_results_20261231.json`（11 态快照，路径占位符化）。
+- guide `qwen4-35b-a3b-tuning.md` 新增 §3.7（engram 精度 A/B：Q8_0 锁定定律）与 §3.8
+  （长会话衰减解剖 + MTP4 击穿）；§4 坑「八个」→「十一个」（+HDD 假死 / +preset 覆盖 / +n-cpu-moe 非越小越好）。
+- SKILL.md §1 触发词 +2 行（decode 提速/长会话衰减；engram 精度/preset 覆盖）；排障表 +2 行
+  （长会话掉 60；ini 被同步覆盖）；§5.6 增 preset→ini 生成机制段。
+- INDEX.md §5B 占位符登记增 `<models-hdd>` / `<plugin-repo>`。
+
+### Changed
+- **Qwen4 冠军配置更新**：n-cpu-moe 34→**32**（n31<n32，41 层非均匀字节，甜点实测别外推）、
+  MTP n-max 2→**4**（mtp3 +7.2%@45K、mtp4 再 +5% 且 190K +12.2；12-05「2→3 打平」是 16.5K 工况）、
+  threads 20→24（零增益，中性保留）。decode 72.6@16.5K → **92.1@45K / 85.6@190K / 100.7@8K（单针）**。
+- moe-cache 判词升级：「大概率更慢」→ **四重死刑**（1536=-49%、512=-58%、2000=-42%、256-1024=-31~-41%）；
+  `moe-cache-fit` 不必再试。
+- SKILL §6 MTP 健康线 / §3I 表 / 排障「MTP 取了 n-max 2」：加 **Qwen3.6 Q8_K_XL 工作点**限定，
+  Qwen4 UD3.5 例外取 4；0.42 接受率口径统一为「12-05 b12977 @16.5K prompt/262K ctx」。
+- guide L247 与 `scripts/qwen4-tuning/README.md`「ctx 不影响 decode」加 12-31 修正标注
+  （45K→190K -7%（mtp4）/ -13%（mtp2 工况），仅 64K↔262K mtp2 窄区间成立）。
+- `model-profiles.json` qwen4-moe：`spec-draft-n-max` 2→4（**仅参考值**：tuned_params 只被
+  `--arch-probe` 打印，`--derive-params` 不读、不自动改已有 preset）；`moe.start_ratio_source`
+  追加 12-31 标定点（n32/n34 @45K/190K + mtp 阶梯）。
+- SKILL.md 版本 v3.17.7 → v3.18.0；build 范围 b13267 → b13810；README.md 文件清单同步。
+
+### Not done
+- MTP5 未测（预估 +2-3%）；cache-ram 8192 未实测（TTFT 缓解建议）；冠军配置 100K 上下文探针未测。
+- `scripts/launcher_gen/` 代码副本与线上 hash 漂移未处理（历史问题，另行处理）。
+- 载荷四副本已同步（公开仓库根 / `plugin/packages/llamacpp/skill/` / `dsh-llamacpp\skill` / `.agents`，11 文件逐字节一致，W012 通过）；公开仓库提交后**推送待用户确认**。
+
 ## [v3.17.7] - 2026-12-20
 
 > 主题：**速调中心补齐 17 个可调项**（P1–P3）：5 个普通整数 + 2 个视觉 token + 2 个主机提交预算

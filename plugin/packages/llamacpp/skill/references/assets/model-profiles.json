@@ -516,7 +516,7 @@
       "tuned_params": {
         "override-tensor": "per_layer_token_embd=CPU",
         "spec-type": "draft-mtp",
-        "spec-draft-n-max": 2,
+        "spec-draft-n-max": 4,
         "spec-draft-n-ubatch": 64
       },
       "moe": {
@@ -524,7 +524,7 @@
         "active_b": 3,
         "experts_hint": 256,
         "start_ratio": 0.8,
-        "start_ratio_source": "measured 2026-12-05 @262144: n34 -> 13,178 MiB VRAM / 51.7 t/s / 684 prefill; n32 -> 14,040 MiB; n30 -> 15,164; n28 -> 16,004 (too tight)",
+        "start_ratio_source": "measured 2026-12-05 @262144: n34 -> 13,178 MiB VRAM / 51.7 t/s / 684 prefill; n32 -> 14,040 MiB; n30 -> 15,164; n28 -> 16,004 (too tight). 2026-12-31 b13810 @45K/190K: champion n32+mtp4+t24 = 92.1@45K / 85.6@190K / 100.7@8K single-shot; n34+mtp3 = 85.3@45K / 73.4@190K; n31+mtp3 = 84.9; mtp ladder mtp2 79.6 -> mtp3 85.3 (+7.2%) -> mtp4 92.1 (+5%, 190K +12.2 vs n34+mtp3); moe-cache quadruple death sentence -49%/-58%; n-cpu-moe stays auto (start_ratio 0.8 ≈ 33; champion 32 is context-dependent, not hardcoded). spec-draft-n-max 4 is a reference value only: tuned_params is printed by --arch-probe but NOT read by --derive-params, existing presets are not auto-changed",
         "expert_bytes_per_layer_mib": 523,
         "non_expert_bytes_gib": 2.57,
         "expert_share_pct": 88.8,

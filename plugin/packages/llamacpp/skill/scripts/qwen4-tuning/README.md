@@ -7,6 +7,8 @@
 |---|---|
 | `moecache_ab.py` | `--moe-cache-mib` A/B：同一 prompt、只改缓存大小；带显存峰值采样 + 逆序第二轮 |
 | `moecache-ab-2026-12-05.json` | 上面那份的原始数据（Qwen4-35B-A3B UD-Q4_K_XL / 16 GB / b12977），路径已占位符化 |
+| `decode_sweep.py` | **多状态 decode 扫描驱动**：状态表 JSON 参数化（n-cpu-moe / MTP n-max / threads / moe-cache / engram 分片换入），ini 改写 + Router 重启 + 45K/190K 同语料探针 + jsonl 台账；2026-12-31 的 11 态冲刺就是它出的 |
+| `sweep_results_20261231.json` | 12-31 冲刺 11 态原始数据快照（路径已占位符化） |
 
 ## 怎么跑
 
@@ -37,4 +39,8 @@ python moecache_ab.py ... --out ./out-rev --reverse
 - `--moe-cache-mib` 在 64K、显存余量约 7 GiB 时**依然**让 decode 掉 14–30% ⇒ 不是"262K 空间不够"。
 - 3000 比 4000 更差（非单调）⇒ 别靠调大小去救。
 - 64K / cache=0 的 decode 72.68 与 262K 同配置的 72.62 基本一致 ⇒ **ctx 不影响 decode**，
-  决定 decode 的是"多少专家留在 CPU"。
+  决定 decode 的是"多少专家留在 CPU"。⚠️ **后被 2026-12-31（b13810）修正**：45K→190K decode
+  92.1→85.6、45K→100K -13%，ctx 确实影响 decode（见 guide §3.8）；12-05 的「不影响」仅在
+  64K↔262K 的 mtp2 窄区间成立。
+- ⚠️ **2026-12-31 四重死刑**：UD3.5 上 `1536 MiB = -49%`、`512 MiB = -58%`（@45K）；
+  加上面 12-05 的 -14~-30% 与 11-15 的 -31~-41%，四次独立实测全负。`moe-cache-fit` 不必再试。
