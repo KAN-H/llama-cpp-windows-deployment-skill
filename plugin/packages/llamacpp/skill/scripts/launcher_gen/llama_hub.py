@@ -1241,6 +1241,10 @@ TUNABLE = [
     ("load-mode",    "权重加载模式", "choice"),
     ("lazy-mode",    "懒加载",       "choice"),
     ("override-tensor", "张量卸载规则", "str"),
+    # 2026-12-30 新增（用户点名要 LoRA 挂载开关）：模型级键，写进 ini 模型段，
+    # Router 经 preset.cpp key_to_opt 透传给子实例 --lora（支持逗号分隔多个，
+    # 默认 scale 1.0；本条目按单路径校验）。运行时 POST /lora-adapters 可热切换。
+    ("lora", "LoRA 挂载", "str"),
 ]
 
 # 主机侧（commit）状态预算：与显存无关，plan_param_change 不把它们送进
@@ -1318,6 +1322,8 @@ def tunable_hint(key, lo, hi):
         return "0-65536 MiB（0=不缓存）。主机提交预算，不是显存；取值建议见 SKILL §5.8"
     if key == "ctx-checkpoints":
         return "0-256 个（0=不存）；别名 --swa-checkpoints。主机提交预算，见 SKILL §5.8"
+    if key == "lora":
+        return "指向 .gguf LoRA 文件的绝对路径（模型加载时挂载）；unset = 卸载回基座模型"
     return "{}-{}".format(lo, hi)
 
 
@@ -1359,6 +1365,14 @@ def parse_tunable_value(key, kind, raw, ctx_train, layers):
         if not value:
             return None, {"code": "invalid_value",
                           "message": "值不能为空（清除本地覆盖请用 unset）"}
+        # 2026-12-30：lora 共用 str 种类，校验按 key 分支（绝对路径 + 存在 + .gguf）。
+        if key == "lora":
+            if not os.path.isabs(value) or not os.path.isfile(value) \
+                    or not value.lower().endswith(".gguf"):
+                return None, {"code": "invalid_value",
+                              "message": "LoRA 必须是存在的绝对路径 .gguf 文件（收到 {!r}）".format(value),
+                              "hint": "unset = 卸载"}
+            return value, None
         if not _OVERRIDE_TENSOR_RE.fullmatch(value):
             return None, {"code": "invalid_value",
                           "message": "格式应为 张量正则=设备，如 per_layer_token_embd=CPU"}
@@ -1901,9 +1915,14 @@ def _edit_one_param(state, rel, g, key, label, kind, meta, p):
         v = ask("  新值 [当前 {}] : ".format(cur)).strip()
     elif kind == "str":
         # 2026-12-20：override-tensor（自由格式，按 张量正则=设备 校验）
+        # 2026-12-30：lora 走同一文本入口，提示语按 key 区分。
         print()
-        print("  {}  当前 {}   格式 : 张量正则=设备（多组逗号分隔），例 per_layer_token_embd=CPU"
-              .format(key, cur_s))
+        if key == "lora":
+            print("  {}  当前 {}   格式 : .gguf LoRA 绝对路径（unset = 卸载回基座）"
+                  .format(key, cur_s))
+        else:
+            print("  {}  当前 {}   格式 : 张量正则=设备（多组逗号分隔），例 per_layer_token_embd=CPU"
+                  .format(key, cur_s))
         v = ask("  新值 : ").strip()
     else:
         lo, hi = tunable_limits(key, ctx_train, layers)

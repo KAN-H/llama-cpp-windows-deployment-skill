@@ -1391,6 +1391,11 @@ def scan_chat(chat):
         if rel == ".":
             dnames[:] = [d for d in dnames if not d.startswith("_")]
             continue
+        # 2026-12-30：LoRA 适配器子目录（如 Qwen4.../lora/*.gguf）不是独立模型；
+        # 不跳过会被 DEC-001 当成新模型登记（误报 "Q12 Qwen4-35B-A3B-64K" 事故）。
+        if base.lower() == "lora":
+            dnames[:] = []
+            continue
         if base.lower() == MTP_DIR_NAME.lower():
             mtp_files = sorted(f for f in fnames if f.lower().endswith(".gguf"))
             dnames[:] = []
