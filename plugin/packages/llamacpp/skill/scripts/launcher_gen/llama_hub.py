@@ -1487,7 +1487,7 @@ def _split_note(note):
         if seg.startswith("用途:"):
             seg = seg[len("用途:"):].strip()
         if len(seg) > 120:
-            for clause in seg.replace("。", "；").split("；"):
+            for clause in seg.replace("。", "；").replace(";", "；").split("；"):
                 clause = clause.strip()
                 if clause:
                     segs.append(clause)
@@ -1498,22 +1498,27 @@ def _split_note(note):
                    "复测", "判词", "build", "b12", "b13", "+%", "-%")
 
     def pri(clause):
+        low = clause.lower()
         if clause.startswith("用户:"):
             return -1
-        if "红线" in clause:
+        if "红线" in clause or "red line" in low or "red-line" in low:
             return 0
-        if any(k in clause for k in ("max_tokens", "parallel")):
+        if "max_tokens" in low or "parallel" in low:
             return 1
         # 建议/下限/上限 这档容不下台账数字：「100 t/s 判定：物理上限 ≈ 92@45K」
         # 是开发判词，不是用户红线（Q12 实锤）。
-        if any(k in clause for k in ("建议", "必须", "强制", "下限", "上限")) \
+        if (any(k in clause for k in ("建议", "必须", "强制", "下限", "上限"))
+                or any(k in low for k in ("recommended", "must ", "floor", "lower bound"))) \
                 and not any(m in clause for m in DEV_MARKERS):
             return 2
-        if any(k in clause for k in ("别开", "不要")):
+        if any(k in clause for k in ("别开", "不要")) \
+                or any(k in low for k in ("never enable", "don't enable", "do not enable",
+                                          "never add", "do not", "never ")):
             return 3
-        if any(k in clause for k in ("回退", "撞墙", "OOM", "oom", "铁律")):
+        if any(k in clause for k in ("回退", "撞墙", "OOM", "oom", "铁律")) \
+                or any(k in low for k in ("fallback", "oom", "hard rule", "iron rule")):
             return 4
-        if len(clause) <= 40 and not any(m in clause for m in DEV_MARKERS):
+        if len(clause) <= 80 and not any(m in clause for m in DEV_MARKERS):
             return 5                       # 一句话用途描述（无台账数字）
         return 9
 
@@ -1557,9 +1562,14 @@ def params_rows(state):
             alias = [alias]
         _note = entry.get("note") or ""
         _nu, _nd = _split_note(_note)
+        # note_en：preset-overrides.json 的可选英文用途字段（2026-12-31 全英文界面）。
+        # 缺失时为空串，客户端兜底中文。
+        _note_en = entry.get("note_en") or ""
+        _nue, _nde = _split_note(_note_en)
         rows.append({
             "rel": rel, "id": str(entry.get("id") or rel),
-            "note": _note, "noteUser": _nu, "noteDev": _nd, "alias": alias,
+            "note": _note, "noteUser": _nu, "noteDev": _nd,
+            "noteUserEn": _nue, "noteDevEn": _nde, "alias": alias,
             "params": params, "ctxTrain": ctx_train or None, "layers": layers or None,
             "tunables": tunables, "vram": None,
             "vramReason": "device calibration not verified",

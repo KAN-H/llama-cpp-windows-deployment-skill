@@ -803,6 +803,8 @@ Qwen4 的 engram（10.73 GiB `per_layer_token_embd`）必须 `mmap + lazy-mode o
 **手动改了 override 后必须跑一次更新器**，否则 `.bat` 侧仍是旧值 ——
 不走 Router 直接双击启动器 = **再次 OOM**。（本会话断言上线后立刻抓到此复发。）
 
+**note_en 字段（2026-12-31，DSH 面板全英文界面）**：`preset-overrides.json` 的模型条目（含 `variants[]`）可选写英文 `note_en`（与 `note` 同 `|` 分段结构）。`llama_hub --params-preview --json` 据此输出 `noteUserEn/noteDevEn`（`_split_note` 拆用户层 ≤3 句 / 开发台账层）；面板英文界面用 `noteUserEn`，缺失诚实兜底中文 `noteUser`。英文用户层关键词：red line / max_tokens / parallel / recommended / must / floor / never enable / never add / fallback / OOM / hard rule；ini 注释里 `用户:` 开头的段 = 显式用户层（中英通用，最高优先）。
+
 **补充（2026-11-15）：Router 的 CLI 参数会覆盖 preset。** 源码 `tools/server/server-models.cpp`：
 
 ```cpp
