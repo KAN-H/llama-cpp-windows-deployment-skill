@@ -491,14 +491,16 @@ test('Qwen4 engram tunables expose choice/str validation and launcher-provided o
   }
 });
 
-test('all 17 tunables expose their limits; new plan warnings stay generic', () => {
+test('all 18 tunables expose their limits; new plan warnings stay generic', () => {
   const f = fixture();
   try {
     const preview = f.run('--params-preview', '--json');
     assert.equal(preview.status, 0, preview.stdout + preview.stderr);
     const model = JSON.parse(preview.stdout).models.find((row) => row.rel === 'Example');
-    assert.equal(model.tunables.length, 17);
+    assert.equal(model.tunables.length, 18);
     const byKey = Object.fromEntries(model.tunables.map((item) => [item.key, item]));
+    assert.equal(byKey.lora.kind, 'str');
+    assert.equal(byKey.lora.limits, null);
     const limits = (key) => byKey[key].limits;
     assert.deepEqual(limits('ubatch-size'), { min: 32, max: 4096 });
     assert.deepEqual(limits('parallel'), { min: 1, max: 8 });
@@ -509,6 +511,15 @@ test('all 17 tunables expose their limits; new plan warnings stay generic', () =
     assert.deepEqual(limits('image-min-tokens'), { min: 0, max: 16384 });
     assert.deepEqual(limits('cache-ram'), { min: 0, max: 65536 });
     assert.deepEqual(limits('ctx-checkpoints'), { min: 0, max: 256 });
+
+    const adapter = path.join(f.root, 'adapter.gguf');
+    fs.writeFileSync(adapter, '');
+    const lora = f.run('--param-plan', 'Example', 'lora', adapter, '--json');
+    assert.equal(lora.status, 0, lora.stdout + lora.stderr);
+    assert.equal(JSON.parse(lora.stdout).new, adapter);
+    const missingLora = f.run('--param-plan', 'Example', 'lora', path.join(f.root, 'missing.gguf'), '--json');
+    assert.equal(missingLora.status, 1);
+    assert.equal(JSON.parse(missingLora.stdout).error.code, 'invalid_value');
 
     const bad = f.run('--param-plan', 'Example', 'parallel', '9', '--json');
     assert.equal(bad.status, 1);
