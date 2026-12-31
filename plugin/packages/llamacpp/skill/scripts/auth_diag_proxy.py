@@ -18,11 +18,11 @@ It is a small stdlib reverse proxy. Point it at the Router and let clients talk
 to IT instead; every request is logged with the facts the server omits, and 401s
 get a loud, self-contained block:
 
-    2026-12-05 10:41:02  401  CLIENT 192.168.1.23 (EXTERNAL, host=desktop-7)
+    2026-12-05 10:41:02  401  CLIENT 192.168.10.23 (EXTERNAL, host=workstation-3)
                               POST /v1/chat/completions
                               model = Q9 Qwen3.6-35B-A3B-262K-MoE-IMG-MTP
                               ua    = "OpenAI/Python 1.40.0"
-                              key   = sk-aimn...-866c  (given, 20 bytes)  != active key
+                              key   = sk-****...****  (given, 20 bytes)  != active key
                               -> this client holds a key that is no longer valid
 
 `--scan` answers the same question retroactively for a log you already have
